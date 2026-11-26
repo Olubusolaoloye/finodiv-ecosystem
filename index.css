@@ -589,6 +589,34 @@
 .ui-tabbar-link.active { color: var(--color-accent-ink); font-weight: 600; }
 .ui-tabbar-link.active svg { color: var(--color-accent); }
 
+/* On/off switch (role="switch") */
+.ui-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-text-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.ui-switch > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s ease;
+}
+.ui-switch[aria-checked='true'] { background: var(--color-accent-solid); }
+.ui-switch[aria-checked='true'] > span { transform: translateX(18px); }
+@media (prefers-reduced-motion: reduce) { .ui-switch, .ui-switch > span { transition: none; } }
+
 /* A list row that opens something (grading, applicants) */
 .ui-row-button { cursor: pointer; font: inherit; color: inherit; transition: border-color 0.15s ease, background-color 0.15s ease; }
 .ui-row-button:hover { border-color: var(--color-border-strong) !important; background: var(--color-bg-hover) !important; }

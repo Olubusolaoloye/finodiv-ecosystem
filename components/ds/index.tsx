@@ -282,7 +282,7 @@ export const Stat: React.FC<{ label: string; value: React.ReactNode; hint?: Reac
       <p className="t-small t-muted">{label}</p>
       {Icon && <Icon size={18} aria-hidden style={{ color: 'var(--color-text-muted)' }} />}
     </div>
-    <p className="num mt-2" style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.1 }}>{value}</p>
+    <p className="mt-2" style={{ fontFamily: 'var(--font-sans)', fontSize: 30, fontWeight: 600, letterSpacing: '-0.025em', lineHeight: 1.1 }}>{value}</p>
     {hint && <p className="mt-1.5 t-caption">{hint}</p>}
   </Card>
 );
