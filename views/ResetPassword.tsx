@@ -1,40 +1,21 @@
 ﻿import React from 'react';
-import { Link } from 'react-router-dom';
 import { Mail } from 'lucide-react';
+import { ButtonAnchor, ButtonLink, Card } from '../components/ds';
+import { mailto, SUPPORT_EMAIL } from '../lib/site';
 
 const ResetPassword: React.FC = () => (
-  <div className="min-h-screen flex items-center justify-center p-8" style={{ backgroundColor: 'var(--color-bg-primary)' }}>
-    <div
-      className="w-full max-w-md rounded-[20px] p-10 text-center"
-      style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
-    >
-      <div
-        className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-6"
-        style={{ backgroundColor: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.25)' }}
-      >
-        <Mail className="w-8 h-8" style={{ color: 'var(--color-accent)' }} />
-      </div>
-      <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text-primary)' }}>
-        Reset your password
-      </h2>
-      <p className="text-sm mb-6 leading-relaxed" style={{ color: 'var(--color-text-muted)' }}>
-        Email-based password reset is not currently available. Please contact our support team and we'll help you regain access to your account.
+  <div className="ui-container flex justify-center py-14 sm:py-20">
+    <Card className="w-full max-w-md p-7 sm:p-9" style={{ borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-md)' }}>
+      <h1 className="t-h2" style={{ fontSize: 30 }}>Reset your password</h1>
+      <p className="mt-3 t-secondary">
+        Password resets are handled by our support team. Email us from the address you signed up with and we will
+        reset it for you, usually within a working day.
       </p>
-      <a
-        href="mailto:devolufinodiv@gmail.com?subject=Password%20Reset%20Request"
-        className="block w-full py-3 rounded-[10px] text-sm font-semibold text-white text-center mb-4"
-        style={{ backgroundColor: 'var(--color-accent)' }}
-      >
-        Email Support
-      </a>
-      <Link
-        to="/login"
-        className="text-sm transition-opacity hover:opacity-70"
-        style={{ color: 'var(--color-text-muted)' }}
-      >
-        ← Back to Sign In
-      </Link>
-    </div>
+      <ButtonAnchor className="mt-7" block size="lg" icon={Mail} href={mailto('Password reset request')}>
+        Email {SUPPORT_EMAIL}
+      </ButtonAnchor>
+      <ButtonLink className="mt-3" block variant="ghost" to="/login">Back to log in</ButtonLink>
+    </Card>
   </div>
 );
 

@@ -1,13 +1,10 @@
-
-import React, { useState, useEffect } from 'react';
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { HashRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { UserRole, SystemSettings } from './types';
 import { convex } from './services/convex';
 import { api as convexApi } from './convex/_generated/api';
 
-// Views
 import LandingPage from './views/LandingPage';
-import Home from './views/Home';
 import Dashboard from './views/Dashboard';
 import AdminDashboard from './views/AdminDashboard';
 import CourseList from './views/CourseList';
@@ -33,26 +30,38 @@ import EducatorDashboard from './views/educator/EducatorDashboard';
 import CourseUpload from './views/educator/CourseUpload';
 import ViewSubmissions from './views/educator/ViewSubmissions';
 
-// Components
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
-import Logo from './components/Logo';
-import { Construction, Sun, Moon } from 'lucide-react';
+import Footer from './components/marketing/Footer';
+import ErrorBoundary from './components/ErrorBoundary';
+import { Wordmark } from './components/Logo';
+import { Avatar, Button, ButtonLink, EmptyState, IconButton, Spinner } from './components/ds';
+import { Hammer, Moon, Sun, Wrench } from 'lucide-react';
 
-const SESSION_KEY  = 'finodiv_session';
-const WALLET_KEY   = 'finodiv_session_wallet';
+const SESSION_KEY = 'finodiv_session';
+const WALLET_KEY = 'finodiv_session_wallet';
 
 const ComingSoon: React.FC<{ title: string }> = ({ title }) => (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] p-8 text-center">
-    <div className="w-20 h-20 bg-blue-500/10 dark:bg-blue-500/10 rounded-3xl flex items-center justify-center mb-8 border border-blue-500/20">
-      <Construction className="w-10 h-10 text-blue-400" />
-    </div>
-    <h1 className="text-4xl font-black mb-4 text-slate-900 dark:text-white">{title}</h1>
-    <p className="text-slate-500 dark:text-gray-500 text-lg max-w-md">
-      This section is under development and will be available soon.
-    </p>
+  <div className="ui-page">
+    <EmptyState
+      icon={Hammer}
+      title={`${title} is not available yet`}
+      description="We are still building this part of FINODIV. Everything else in your account works as normal."
+      action={<ButtonLink to="/dashboard" variant="secondary">Back to dashboard</ButtonLink>}
+    />
   </div>
 );
+
+const ScrollReset: React.FC<{ target?: React.RefObject<HTMLElement | null> }> = ({ target }) => {
+  const { pathname, state } = useLocation();
+  useEffect(() => {
+    if ((state as { scrollTo?: string } | null)?.scrollTo) return;
+    if (target?.current) target.current.scrollTo({ top: 0 });
+    else window.scrollTo({ top: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  return null;
+};
 
 const App: React.FC = () => {
   const [role, setRole] = useState<UserRole>(UserRole.GUEST);
@@ -64,8 +73,12 @@ const App: React.FC = () => {
   );
   const [authReady, setAuthReady] = useState(false);
 
-  const [isSidebarOpen, setIsSidebarOpen] = useState(window.innerWidth >= 768);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
+    const stored = localStorage.getItem('sidebar');
+    return stored ? stored === 'open' : window.innerWidth >= 1280;
+  });
   const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem('theme') !== 'light');
+  const mainRef = useRef<HTMLElement>(null);
 
   const [systemSettings, setSystemSettings] = useState<SystemSettings>({
     maintenanceMode: false,
@@ -75,31 +88,29 @@ const App: React.FC = () => {
     supportEmail: 'devolufinodiv@gmail.com',
   });
 
-  // ── Theme sync ──────────────────────────────────────────────────────────────
   useEffect(() => {
     const root = window.document.documentElement;
     if (isDarkMode) { root.classList.add('dark'); localStorage.setItem('theme', 'dark'); }
     else { root.classList.remove('dark'); localStorage.setItem('theme', 'light'); }
   }, [isDarkMode]);
 
-  // ── Window resize → sidebar ─────────────────────────────────────────────────
   useEffect(() => {
-    const handle = () => setIsSidebarOpen(window.innerWidth >= 768);
-    window.addEventListener('resize', handle);
-    return () => window.removeEventListener('resize', handle);
-  }, []);
+    localStorage.setItem('sidebar', isSidebarOpen ? 'open' : 'closed');
+  }, [isSidebarOpen]);
 
-  // ── Load profile from Convex ────────────────────────────────────────────────
   const loadProfile = async (uid: string, email: string | null) => {
     setUserId(uid);
     setAuthEmail(email);
     try {
-      await convex.mutation(convexApi.profiles.upsert, {
-        userId: uid,
-        name: email?.split('@')[0] || 'User',
-        email: email ?? '',
-      });
-      const profile = await convex.query(convexApi.profiles.getByUserId, { userId: uid });
+      let profile = await convex.query(convexApi.profiles.getByUserId, { userId: uid });
+      if (!profile) {
+        await convex.mutation(convexApi.profiles.upsert, {
+          userId: uid,
+          name: email?.split('@')[0] || 'User',
+          email: email ?? '',
+        });
+        profile = await convex.query(convexApi.profiles.getByUserId, { userId: uid });
+      }
       setRole((profile?.role as UserRole) || UserRole.LEARNER);
       setDisplayName(profile?.name || email?.split('@')[0] || null);
       if (profile?.walletAddress) {
@@ -113,7 +124,6 @@ const App: React.FC = () => {
     }
   };
 
-  // ── Session restore on startup ──────────────────────────────────────────────
   useEffect(() => {
     const sessionStr = localStorage.getItem(SESSION_KEY);
     if (sessionStr) {
@@ -124,7 +134,7 @@ const App: React.FC = () => {
           return;
         }
       } catch {
-        // corrupted — fall through
+        // corrupted session, fall through to guest
       }
     }
     setAuthReady(true);
@@ -133,14 +143,12 @@ const App: React.FC = () => {
 
   const toggleTheme = () => setIsDarkMode(prev => !prev);
 
-  // ── Login success callback (called by Login.tsx after signIn/signUp) ────────
   const handleLoginSuccess = async (uid: string, email: string) => {
     localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: uid, email }));
     await loadProfile(uid, email);
     window.location.hash = '#/dashboard';
   };
 
-  // ── Logout ─────────────────────────────────────────────────────────────────
   const logout = () => {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(WALLET_KEY);
@@ -152,7 +160,6 @@ const App: React.FC = () => {
     window.location.hash = '#/';
   };
 
-  // ── Wallet connection (MetaMask or mock) ─────────────────────────────────────
   const handleConnectWallet = async () => {
     let address: string;
     if (typeof (window as any).ethereum !== 'undefined') {
@@ -165,7 +172,6 @@ const App: React.FC = () => {
     }
     setWalletAddress(address);
     localStorage.setItem(WALLET_KEY, address);
-    // If logged in, persist wallet to Convex profile
     if (userId) {
       try {
         const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
@@ -182,32 +188,27 @@ const App: React.FC = () => {
   };
 
   const effectiveUserId = userId || 'u_demo';
+  const ThemeIcon = isDarkMode ? Sun : Moon;
 
-  // Show nothing until session has been resolved (avoids flash of GUEST state)
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white dark:bg-[#0b0e14]">
-        <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
+      <div className="flex min-h-screen items-center justify-center" style={{ background: 'var(--color-bg-primary)' }}>
+        <Spinner size={26} label="Loading FINODIV" />
       </div>
     );
   }
 
   if (systemSettings.maintenanceMode && role !== UserRole.ADMIN) {
     return (
-      <div className="min-h-screen bg-white dark:bg-[#0b0e14] flex flex-col items-center justify-center p-8 text-center text-slate-900 dark:text-white transition-colors duration-300">
-        <div className="w-32 h-32 bg-blue-600/10 rounded-[40px] flex items-center justify-center mb-8 border border-blue-500/20">
-          <Construction className="w-16 h-16 text-blue-400" />
-        </div>
-        <h1 className="text-5xl font-black mb-6">Down for Maintenance</h1>
-        <p className="text-slate-500 dark:text-gray-400 text-xl max-w-xl leading-relaxed mb-12">
-          We're currently upgrading the FINODIV ecosystem. We'll be back online shortly.
+      <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center" style={{ background: 'var(--color-bg-primary)' }}>
+        <span className="mb-6 inline-flex h-14 w-14 items-center justify-center" style={{ borderRadius: 999, background: 'var(--color-accent-soft)', color: 'var(--color-accent)' }}>
+          <Wrench size={24} aria-hidden />
+        </span>
+        <h1 className="t-h1">FINODIV is down for maintenance</h1>
+        <p className="t-lead mt-4" style={{ maxWidth: '40ch' }}>
+          We are upgrading the platform. Your courses and progress are safe, and we will be back shortly.
         </p>
-        <button
-          onClick={() => window.location.reload()}
-          className="px-8 py-3 rounded-2xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 hover:bg-slate-200 dark:hover:bg-white/10 transition-all font-bold"
-        >
-          Check Again
-        </button>
+        <Button className="mt-8" variant="secondary" onClick={() => window.location.reload()}>Check again</Button>
       </div>
     );
   }
@@ -217,21 +218,11 @@ const App: React.FC = () => {
   return (
     <HashRouter>
       {isGuest ? (
-        /* ── Guest layout: Navbar + full-page content ─────────────── */
-        <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}>
-          <Navbar
-            role={role}
-            onLogout={logout}
-            walletAddress={walletAddress}
-            onConnectWallet={handleConnectWallet}
-            isDarkMode={isDarkMode}
-            onToggleTheme={toggleTheme}
-            onToggleSidebar={() => setIsSidebarOpen(prev => !prev)}
-            userId={effectiveUserId}
-            authEmail={authEmail}
-            displayName={displayName}
-          />
+        <div className="flex min-h-screen flex-col" style={{ background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}>
+          <ScrollReset />
+          <Navbar isDarkMode={isDarkMode} onToggleTheme={toggleTheme} />
           <main className="flex-1">
+            <ErrorBoundary>
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<Login onWalletLogin={handleWalletLogin} onLoginSuccess={handleLoginSuccess} />} />
@@ -242,11 +233,12 @@ const App: React.FC = () => {
               <Route path="/courses/:id" element={<CourseDetail />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
+            </ErrorBoundary>
           </main>
+          <Footer />
         </div>
       ) : (
-        /* ── Auth layout: Sidebar + content ───────────────────────── */
-        <div className="flex" style={{ height: '100vh', overflow: 'hidden', color: 'var(--color-text-primary)', minWidth: 0 }}>
+        <div className="flex" style={{ height: '100dvh', overflow: 'hidden', color: 'var(--color-text-primary)', background: 'var(--color-app-bg)' }}>
           <Sidebar
             role={role}
             isOpen={isSidebarOpen}
@@ -254,132 +246,99 @@ const App: React.FC = () => {
             onLogout={logout}
             displayName={displayName}
             authEmail={authEmail}
-            userId={userId}
             isDarkMode={isDarkMode}
+            onToggleTheme={toggleTheme}
           />
 
-          <div className="flex-1 flex flex-col overflow-hidden" style={{ minWidth: 0, width: 0 }}>
-            {/* Mobile top bar */}
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             <header
-              className="md:hidden flex items-center gap-3 shrink-0 px-4"
-              style={{
-                height: 56,
-                backgroundColor: 'var(--color-bg-card)',
-                borderBottom: '1px solid var(--color-border)',
-              }}
+              className="flex shrink-0 items-center justify-between gap-3 px-4 md:hidden"
+              style={{ height: 56, background: 'var(--color-bg-card)', borderBottom: '1px solid var(--color-border)' }}
             >
-              <Logo className="w-7 h-7" />
-              <span style={{ fontWeight: 700, fontSize: 15 }}>FINODIV</span>
-              <button
-                onClick={toggleTheme}
-                style={{ marginLeft: 'auto', color: 'var(--color-text-muted)', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
-              >
-                {isDarkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-              </button>
-              {userId && (
-                <img
-                  src={`https://i.pravatar.cc/100?u=${userId}`}
-                  alt="avatar"
-                  style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'cover' }}
-                />
-              )}
+              <Link to="/dashboard" aria-label="FINODIV dashboard" className="rounded-lg"><Wordmark size={26} /></Link>
+              <div className="flex items-center gap-1">
+                <IconButton icon={ThemeIcon} label={isDarkMode ? 'Use light theme' : 'Use dark theme'} onClick={toggleTheme} />
+                <Link to="/settings" aria-label="Account settings" className="ml-1 rounded-full">
+                  <Avatar name={displayName || authEmail} size={32} />
+                </Link>
+              </div>
             </header>
 
-            <main
-              className="flex-1 overflow-y-auto custom-scrollbar auth-main-content"
-              style={{ backgroundColor: 'var(--color-app-bg)' }}
-            >
+            <main ref={mainRef} className="custom-scrollbar auth-main-content flex-1 overflow-y-auto">
+              <ScrollReset target={mainRef} />
+              <ErrorBoundary>
               <Routes>
                 <Route path="/" element={<Navigate to="/dashboard" />} />
-                <Route path="/login" element={<Login onWalletLogin={handleWalletLogin} onLoginSuccess={handleLoginSuccess} />} />
-              <Route path="/join" element={<Navigate to="/login" />} />
+                <Route path="/login" element={<Navigate to="/dashboard" />} />
+                <Route path="/join" element={<Navigate to="/dashboard" />} />
 
-              <Route
-                path="/dashboard"
-                element={
-                  !userId                    ? <Navigate to="/login"    /> :
-                  role === UserRole.ADMIN    ? <AdminDashboard />         :
-                  role === UserRole.EDUCATOR ? <Navigate to="/educator" /> :
-                  <Dashboard role={role} />
-                }
-              />
+                <Route
+                  path="/dashboard"
+                  element={
+                    !userId                    ? <Navigate to="/login" /> :
+                    role === UserRole.ADMIN    ? <AdminDashboard /> :
+                    role === UserRole.EDUCATOR ? <Navigate to="/educator" /> :
+                    <Dashboard role={role} />
+                  }
+                />
 
-              <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
-              <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
-              <Route
-                path="/admin/settings"
-                element={
-                  role === UserRole.ADMIN ? (
-                    <SystemControl settings={systemSettings} onUpdate={setSystemSettings} />
-                  ) : (
-                    <Navigate to="/" />
-                  )
-                }
-              />
+                <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
+                <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
+                <Route
+                  path="/admin/settings"
+                  element={role === UserRole.ADMIN ? <SystemControl settings={systemSettings} onUpdate={setSystemSettings} /> : <Navigate to="/" />}
+                />
 
-              <Route path="/career-compass" element={!userId ? <Navigate to="/login" /> : <CareerCompass />} />
-              <Route path="/courses" element={<CourseList />} />
-              <Route path="/courses/:id" element={<CourseDetail />} />
-              <Route path="/learning/:id" element={<LearningPlayer />} />
-              <Route path="/talent" element={<TalentSearch />} />
-              <Route path="/profile/:id" element={<Profile currentSessionRole={role} />} />
-              <Route
-                path="/checkout"
-                element={
-                  <Checkout
-                    userId={effectiveUserId}
-                    userEmail={authEmail || 'user@example.com'}
-                    walletAddress={walletAddress}
-                  />
-                }
-              />
-              <Route path="/verification" element={<CompanyVerification />} />
-              <Route path="/submit-project" element={<ProjectSubmission />} />
-              <Route
-                path="/certificates"
-                element={<Certificates userId={effectiveUserId} walletAddress={walletAddress} />}
-              />
-              <Route
-                path="/community"
-                element={!userId ? <Navigate to="/login" /> : <Community role={role} />}
-              />
-              <Route
-                path="/settings"
-                element={
-                  !userId ? (
-                    <Navigate to="/login" />
-                  ) : (
-                    <Settings
-                      userId={effectiveUserId}
-                      role={role}
-                      authEmail={authEmail}
-                      walletAddress={walletAddress}
-                      onBindWallet={handleConnectWallet}
-                    />
-                  )
-                }
-              />
+                <Route path="/career-compass" element={!userId ? <Navigate to="/login" /> : <CareerCompass />} />
+                <Route path="/courses" element={<CourseList />} />
+                <Route path="/courses/:id" element={<CourseDetail />} />
+                <Route path="/learning/:id" element={<LearningPlayer />} />
+                <Route path="/talent" element={<TalentSearch />} />
+                <Route path="/profile/:id" element={<Profile currentSessionRole={role} />} />
+                <Route
+                  path="/checkout"
+                  element={<Checkout userId={effectiveUserId} userEmail={authEmail || 'user@example.com'} walletAddress={walletAddress} />}
+                />
+                <Route path="/verification" element={<CompanyVerification />} />
+                <Route path="/submit-project" element={<ProjectSubmission />} />
+                <Route path="/certificates" element={<Certificates userId={effectiveUserId} walletAddress={walletAddress} />} />
+                <Route path="/community" element={!userId ? <Navigate to="/login" /> : <Community role={role} />} />
+                <Route
+                  path="/settings"
+                  element={
+                    !userId ? <Navigate to="/login" /> : (
+                      <Settings
+                        userId={effectiveUserId}
+                        role={role}
+                        authEmail={authEmail}
+                        walletAddress={walletAddress}
+                        onBindWallet={handleConnectWallet}
+                        onLogout={logout}
+                      />
+                    )
+                  }
+                />
 
-              <Route path="/jobs" element={!userId ? <Navigate to="/login" /> : <Jobs />} />
-              <Route path="/messages" element={!userId ? <Navigate to="/login" /> : <ComingSoon title="Messages" />} />
-              <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/jobs" element={!userId ? <Navigate to="/login" /> : <Jobs role={role} />} />
+                <Route path="/messages" element={!userId ? <Navigate to="/login" /> : <ComingSoon title="Direct messages" />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
 
-              {/* Educator portal */}
-              <Route path="/educator" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
-              <Route path="/educator/upload" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <CourseUpload /> : <Navigate to="/dashboard" />)} />
-              <Route path="/educator/submissions" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
-              <Route path="/educator/submissions/:courseId" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <ViewSubmissions /> : <Navigate to="/dashboard" />)} />
+                <Route path="/educator" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
+                <Route path="/educator/upload" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <CourseUpload /> : <Navigate to="/dashboard" />)} />
+                <Route path="/educator/submissions" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
+                <Route path="/educator/submissions/:courseId" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <ViewSubmissions /> : <Navigate to="/dashboard" />)} />
 
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
-          </main>
+                <Route path="*" element={<Navigate to="/" />} />
+              </Routes>
+              </ErrorBoundary>
+            </main>
+          </div>
         </div>
-      </div>
       )}
     </HashRouter>
   );
 
-  // Wallet login: sets wallet address; Supabase session still manages role
   async function handleWalletLogin(address: string, _targetRole: UserRole) {
     setWalletAddress(address);
     localStorage.setItem(WALLET_KEY, address);

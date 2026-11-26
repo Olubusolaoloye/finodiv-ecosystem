@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowRight, TrendingUp, Shield, Award, Users, Compass,
+  ArrowRight, Code2, Shield, Award, Users, Compass,
   BookOpen, Play, GraduationCap,
 } from 'lucide-react';
 
@@ -59,7 +59,7 @@ const OrbIcon: React.FC<{
 
 const HeroSection: React.FC<HeroSectionProps> = ({ onStartLearning, onExploreCourses }) => {
   const ORBIT_ICONS = [
-    { icon: <TrendingUp size={20} />, label: 'Forex',      angle: -90, radius: 185, delay: 0.65, color: '#34d399', bg: 'rgba(52,211,153,0.22)'  },
+    { icon: <Code2 size={20} />,      label: 'Web Dev',    angle: -90, radius: 185, delay: 0.65, color: '#34d399', bg: 'rgba(52,211,153,0.22)'  },
     { icon: <Shield size={20} />,     label: 'DeFi',       angle: -30, radius: 185, delay: 0.75, color: '#60a5fa', bg: 'rgba(96,165,250,0.22)'  },
     { icon: <Award size={20} />,      label: 'Certs',      angle: 30,  radius: 185, delay: 0.85, color: '#fbbf24', bg: 'rgba(251,191,36,0.22)'  },
     { icon: <Users size={20} />,      label: 'Community',  angle: 90,  radius: 185, delay: 0.95, color: '#f472b6', bg: 'rgba(244,114,182,0.22)' },

@@ -1,561 +1,254 @@
-﻿import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+﻿import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { BookOpen, Briefcase, Check, Eye, EyeOff, GraduationCap, Lock, Mail, UserRound } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { UserRole } from '../types';
 import { convex } from '../services/convex';
 import { api } from '../convex/_generated/api';
-import {
-  Mail, Lock, Eye, EyeOff, Loader2,
-  AlertCircle, User, ArrowRight,
-} from 'lucide-react';
+import { Button, ButtonAnchor, Field, Input, Notice, Segmented } from '../components/ds';
+import { mailto, SUPPORT_EMAIL } from '../lib/site';
 
 interface LoginProps {
   onWalletLogin: (address: string, role: UserRole) => void;
   onLoginSuccess?: (userId: string, email: string) => Promise<void>;
 }
 
-type Tab = 'signin' | 'signup';
+type Mode = 'signin' | 'signup';
+type SignupRole = 'LEARNER' | 'EDUCATOR' | 'EMPLOYER';
 
-// ── Shared field styles via CSS vars ─────────────────────────────────────────
+const ROLES: Array<{ value: SignupRole; label: string; description: string; icon: LucideIcon }> = [
+  { value: 'LEARNER', label: 'Learner', description: 'Take courses and apply for jobs', icon: BookOpen },
+  { value: 'EDUCATOR', label: 'Educator', description: 'Publish courses and grade projects', icon: GraduationCap },
+  { value: 'EMPLOYER', label: 'Employer', description: 'Post roles and find talent', icon: Briefcase },
+];
 
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  backgroundColor: 'var(--color-bg-deep)',
-  border: '1px solid var(--color-border)',
-  borderRadius: '10px',
-  padding: '12px 16px 12px 42px',
-  fontSize: '14px',
-  color: 'var(--color-text-primary)',
-  outline: 'none',
-  transition: 'border-color 0.15s',
+const BENEFITS: Record<SignupRole, string[]> = {
+  LEARNER: [
+    'Browse every course and its price before you pay',
+    'Take the Career Compass to find a path that suits you',
+    'Join course chats and ask questions as you learn',
+  ],
+  EDUCATOR: [
+    'Publish courses with video lessons and written notes',
+    'Set assignments and grade submissions with feedback',
+    'Answer learners in your course chatroom',
+  ],
+  EMPLOYER: [
+    'Post roles to the FINODIV jobs board',
+    'Search learner profiles by skill',
+    'See completed courses and certificates before you reach out',
+  ],
 };
-const labelStyle: React.CSSProperties = {
-  fontSize: '10px',
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: '0.12em',
-  color: 'var(--color-text-muted)',
-  display: 'block',
-  marginBottom: '6px',
-};
-
-// ── Sub-components ────────────────────────────────────────────────────────────
 
 const PasswordInput: React.FC<{
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  onEnter?: () => void;
-}> = ({ value, onChange, placeholder = 'Password', onEnter }) => {
+  id: string; value: string; onChange: (v: string) => void; autoComplete: string; invalid?: boolean; placeholder?: string;
+}> = ({ id, value, onChange, autoComplete, invalid, placeholder }) => {
   const [show, setShow] = useState(false);
-  const [focused, setFocused] = useState(false);
   return (
     <div className="relative">
-      <Lock
-        className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none"
-        style={{ color: 'var(--color-text-muted)' }}
-        aria-hidden="true"
-      />
-      <input
+      <Input
+        id={id}
+        icon={Lock}
         type={show ? 'text' : 'password'}
         value={value}
         onChange={e => onChange(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && onEnter?.()}
+        autoComplete={autoComplete}
         placeholder={placeholder}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        style={{
-          ...inputStyle,
-          paddingRight: '42px',
-          borderColor: focused ? 'rgba(139,92,246,0.6)' : 'var(--color-border)',
-        }}
+        aria-invalid={invalid || undefined}
+        style={{ paddingRight: 48 }}
       />
       <button
         type="button"
-        onClick={() => setShow(p => !p)}
-        className="absolute right-3 top-1/2 -translate-y-1/2 transition-opacity hover:opacity-70"
-        style={{ color: 'var(--color-text-muted)' }}
+        onClick={() => setShow(s => !s)}
+        className="ui-iconbtn absolute right-1 top-1/2 -translate-y-1/2"
+        style={{ width: 38, height: 38 }}
         aria-label={show ? 'Hide password' : 'Show password'}
+        aria-pressed={show}
       >
-        {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        {show ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
       </button>
     </div>
   );
 };
 
-const EmailInput: React.FC<{
-  value: string;
-  onChange: (v: string) => void;
-  onEnter?: () => void;
-  autoFocus?: boolean;
-}> = ({ value, onChange, onEnter, autoFocus }) => {
-  const [focused, setFocused] = useState(false);
-  return (
-    <div className="relative">
-      <Mail
-        className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none"
-        style={{ color: 'var(--color-text-muted)' }}
-        aria-hidden="true"
-      />
-      <input
-        type="email"
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        onKeyDown={e => e.key === 'Enter' && onEnter?.()}
-        placeholder="your@email.com"
-        autoFocus={autoFocus}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        style={{
-          ...inputStyle,
-          borderColor: focused ? 'rgba(139,92,246,0.6)' : 'var(--color-border)',
-        }}
-      />
-    </div>
-  );
-};
+const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
+  const location = useLocation();
+  const initial = (location.state ?? {}) as { mode?: Mode; role?: SignupRole };
 
-const ErrBox: React.FC<{ msg: string }> = ({ msg }) => (
-  <div
-    className="flex items-start gap-3 p-4 rounded-[10px]"
-    style={{ backgroundColor: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.25)' }}
-  >
-    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: '#f87171' }} />
-    <p className="text-sm font-medium" style={{ color: '#f87171' }}>{msg}</p>
-  </div>
-);
+  const [mode, setMode] = useState<Mode>(initial.mode === 'signup' ? 'signup' : 'signin');
+  const [role, setRole] = useState<SignupRole>(initial.role && ROLES.some(r => r.value === initial.role) ? initial.role : 'LEARNER');
+  const [forgot, setForgot] = useState(false);
 
-const PrimaryBtn: React.FC<{
-  onClick: () => void;
-  disabled?: boolean;
-  loading?: boolean;
-  children: React.ReactNode;
-}> = ({ onClick, disabled, loading, children }) => (
-  <button
-    onClick={onClick}
-    disabled={disabled || loading}
-    className="w-full flex items-center justify-center gap-2 py-3 rounded-[10px] text-sm font-semibold text-white transition-colors duration-150 disabled:opacity-60"
-    style={{ backgroundColor: 'var(--color-accent)' }}
-    onMouseEnter={e => !disabled && !loading && (e.currentTarget.style.backgroundColor = 'var(--color-accent-hover)')}
-    onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'var(--color-accent)')}
-  >
-    {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-    {children}
-  </button>
-);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
 
-// ── FINODIV logo SVG ──────────────────────────────────────────────────────────
-
-const Logo: React.FC<{ size?: number }> = ({ size = 36 }) => (
-  <svg width={size} height={size} viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="lg-login" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#7C3AED" />
-        <stop offset="100%" stopColor="#3B82F6" />
-      </linearGradient>
-    </defs>
-    <rect width="100" height="100" rx="28" fill="url(#lg-login)" />
-    <ellipse cx="54" cy="36" rx="22" ry="9" fill="white" transform="rotate(-35 54 36)" />
-    <ellipse cx="47" cy="53" rx="17" ry="7" fill="white" transform="rotate(-35 47 53)" />
-    <ellipse cx="40" cy="68" rx="11" ry="4.5" fill="white" transform="rotate(-35 40 68)" />
-  </svg>
-);
-
-// ── Left branding panel ───────────────────────────────────────────────────────
-
-const BrandPanel: React.FC = () => (
-  <div
-    className="hidden lg:flex flex-1 flex-col justify-between p-14 relative overflow-hidden"
-    style={{ backgroundColor: 'var(--color-bg-deep)', borderRight: '1px solid var(--color-border)' }}
-  >
-    {/* Subtle ambient glow */}
-    <div
-      className="absolute top-0 left-0 w-full h-full pointer-events-none"
-      style={{ background: 'radial-gradient(ellipse at 30% 20%, rgba(139,92,246,0.08) 0%, transparent 60%)' }}
-      aria-hidden="true"
-    />
-
-    {/* Middle: main copy */}
-    <div className="relative z-10 max-w-sm">
-      <p className="eyebrow mb-5">Africa's #1 Financial Education Platform</p>
-
-      <h1 className="text-4xl font-semibold leading-tight tracking-tight mb-6" style={{ color: 'var(--color-text-primary)' }}>
-        Learn to build{' '}
-        <span style={{
-          background: 'linear-gradient(135deg, #7C3AED, #3B82F6)',
-          WebkitBackgroundClip: 'text',
-          WebkitTextFillColor: 'transparent',
-        }}>
-          real wealth
-        </span>
-        {' '}in any economy.
-      </h1>
-
-      <p className="text-sm leading-relaxed mb-10" style={{ color: 'var(--color-text-muted)' }}>
-        Master forex, crypto, DeFi, and digital income skills — taught in plain language, priced in Naira.
-      </p>
-
-      {/* Stats row */}
-      <div className="grid grid-cols-3 gap-4">
-        {[
-          { value: '12,400+', label: 'Students' },
-          { value: '34',      label: 'Courses'  },
-          { value: '91%',     label: 'Completion' },
-        ].map(({ value, label }) => (
-          <div
-            key={label}
-            className="flex flex-col gap-1 p-4 rounded-[14px]"
-            style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
-          >
-            <span className="text-xl font-semibold" style={{ color: 'var(--color-text-primary)' }}>{value}</span>
-            <span className="text-xs" style={{ color: 'var(--color-text-muted)' }}>{label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-
-    {/* Bottom: copyright */}
-    <p className="text-xs relative z-10" style={{ color: 'var(--color-text-muted)' }}>
-      © 2026 FINODIV. All rights reserved.
-    </p>
-  </div>
-);
-
-// ── Main Login component ──────────────────────────────────────────────────────
-
-const Login: React.FC<LoginProps> = ({ onWalletLogin: _, onLoginSuccess }) => {
-  const [tab, setTab]         = useState<Tab>('signin');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [serverError, setServerError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errMsg, setErrMsg]   = useState('');
 
-  /* Sign-in fields */
-  const [siEmail, setSiEmail] = useState('');
-  const [siPass,  setSiPass]  = useState('');
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setErrors({});
+    setServerError('');
+    setForgot(false);
+  };
 
-  /* Sign-up fields */
-  const [suName,    setSuName]    = useState('');
-  const [suEmail,   setSuEmail]   = useState('');
-  const [suPass,    setSuPass]    = useState('');
-  const [suConfirm, setSuConfirm] = useState('');
-  const [suRole,    setSuRole]    = useState<'LEARNER' | 'EMPLOYER' | 'EDUCATOR'>('LEARNER');
+  useEffect(() => {
+    const next = (location.state ?? {}) as { mode?: Mode; role?: SignupRole };
+    if (next.mode) switchMode(next.mode);
+    if (next.role && ROLES.some(r => r.value === next.role)) setRole(next.role);
+  }, [location.key]);
 
-  /* Forgot password */
-  const [forgotMode,  setForgotMode]  = useState(false);
-  const [forgotEmail, setForgotEmail] = useState('');
+  const validate = () => {
+    const next: Record<string, string> = {};
+    const trimmed = email.trim();
+    if (mode === 'signup' && !name.trim()) next.name = 'Enter your full name.';
+    if (!trimmed) next.email = 'Enter your email address.';
+    else if (!/^\S+@\S+\.\S+$/.test(trimmed)) next.email = 'Enter an email address in the format name@example.com.';
+    if (!password) next.password = 'Enter your password.';
+    else if (mode === 'signup' && password.length < 8) next.password = 'Use at least 8 characters.';
+    if (mode === 'signup' && password && confirm !== password) next.confirm = 'The two passwords do not match.';
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
 
-  const clearErr = () => setErrMsg('');
-
-  /* ── Sign In ────────────────────────────────────────────────────────────── */
-  const handleSignIn = async () => {
-    clearErr();
-    if (!siEmail.trim()) { setErrMsg('Please enter your email.'); return; }
-    if (!siPass)         { setErrMsg('Please enter your password.'); return; }
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setServerError('');
+    if (!validate()) return;
     setLoading(true);
+    const normalisedEmail = email.trim().toLowerCase();
     try {
-      const result = await convex.action(api.authActions.signIn, {
-        email: siEmail.trim().toLowerCase(),
-        password: siPass,
-      });
+      const result = mode === 'signin'
+        ? await convex.action(api.authActions.signIn, { email: normalisedEmail, password })
+        : await convex.action(api.authActions.signUp, { email: normalisedEmail, password, name: name.trim(), role });
       if (result.error || !result.userId) {
-        setErrMsg(result.error ?? 'Sign in failed. Please try again.');
+        setServerError(result.error ?? (mode === 'signin' ? 'We could not sign you in. Check your email and password and try again.' : 'We could not create your account. Try again in a moment.'));
       } else {
-        await onLoginSuccess?.(result.userId, result.email ?? siEmail.trim().toLowerCase());
+        const resultEmail = 'email' in result && typeof result.email === 'string' ? result.email : normalisedEmail;
+        await onLoginSuccess?.(result.userId, resultEmail);
       }
-    } catch (e: any) {
-      setErrMsg(e?.message ?? 'Network error. Please try again.');
+    } catch (err: any) {
+      setServerError(err?.message ?? 'We could not reach FINODIV. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  /* ── Sign Up ────────────────────────────────────────────────────────────── */
-  const handleSignUp = async () => {
-    clearErr();
-    if (!suName.trim())       { setErrMsg('Please enter your full name.'); return; }
-    if (!suEmail.trim())      { setErrMsg('Please enter your email.'); return; }
-    if (suPass.length < 8)    { setErrMsg('Password must be at least 8 characters.'); return; }
-    if (suPass !== suConfirm) { setErrMsg('Passwords do not match.'); return; }
+  const heading = mode === 'signin' ? 'Welcome back' : 'Create your FINODIV account';
+  const subheading = mode === 'signin'
+    ? 'Log in to carry on with your courses, chats and applications.'
+    : 'It is free to create an account. You only pay when you enrol on a course.';
 
-    setLoading(true);
-    try {
-      const result = await convex.action(api.authActions.signUp, {
-        email: suEmail.trim().toLowerCase(),
-        password: suPass,
-        name: suName.trim(),
-        role: suRole,
-      });
-      if (result.error || !result.userId) {
-        setErrMsg(result.error ?? 'Sign up failed. Please try again.');
-      } else {
-        await onLoginSuccess?.(result.userId, suEmail.trim().toLowerCase());
-      }
-    } catch (e: any) {
-      setErrMsg(e?.message ?? 'Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  /* ── Forgot Password ───────────────────────────────────────────────────── */
-  const handleForgotPassword = () => {
-    clearErr();
-    setErrMsg('Password reset via email is not currently available. Please contact support at devolufinodiv@gmail.com to reset your password.');
-  };
-
-  // ── Card wrapper shared by full-page flows ─────────────────────────────────
-  const card = (children: React.ReactNode) => (
-    <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: 'var(--color-bg-primary)' }}>
-      <div
-        className="w-full max-w-md rounded-[20px] p-8"
-        style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
-      >
-        {children}
-      </div>
-    </div>
-  );
-
-  /* ── Forgot password screen ───────────────────────────────────────────── */
-  if (forgotMode) return card(
-    <div className="flex flex-col gap-5">
-      <div className="text-center">
-        <h2 className="text-xl font-semibold mb-1" style={{ color: 'var(--color-text-primary)' }}>Reset password</h2>
-        <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>Contact support to reset your password</p>
-      </div>
-      {errMsg && <ErrBox msg={errMsg} />}
-      <div>
-        <label style={labelStyle}>Your email</label>
-        <EmailInput
-          value={forgotEmail}
-          onChange={v => { setForgotEmail(v); clearErr(); }}
-          onEnter={handleForgotPassword}
-          autoFocus
-        />
-      </div>
-      <PrimaryBtn onClick={handleForgotPassword}>
-        <Mail className="w-4 h-4" />
-        Get Reset Instructions
-      </PrimaryBtn>
-      <button
-        onClick={() => { setForgotMode(false); clearErr(); }}
-        className="text-sm text-center transition-opacity hover:opacity-70"
-        style={{ color: 'var(--color-text-muted)' }}
-      >
-        ← Back to Sign In
-      </button>
-    </div>
-  );
-
-  /* ══════════════════════════════════════════════════════════════════════════
-     Main layout: branding left + form right
-  ══════════════════════════════════════════════════════════════════════════ */
   return (
-    <div className="min-h-screen flex" style={{ backgroundColor: 'var(--color-bg-primary)' }}>
-      <BrandPanel />
-
-      {/* Right: form panel */}
-      <div className="flex-1 flex flex-col items-center justify-center p-6 lg:p-12">
-
-        {/* Mobile logo — visible on small screens only */}
-        <Link to="/" className="flex items-center gap-3 mb-8 lg:hidden">
-          <Logo size={32} />
-          <span className="text-base font-semibold tracking-widest" style={{ color: 'var(--color-text-primary)' }}>FINODIV</span>
-        </Link>
-
-        <div
-          className="w-full max-w-sm rounded-[20px] p-7"
-          style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}
-        >
-          {/* Tab switcher */}
-          <div
-            className="flex p-1 rounded-[10px] mb-7"
-            style={{ backgroundColor: 'var(--color-bg-deep)' }}
-          >
-            {(['signin', 'signup'] as Tab[]).map(t => (
-              <button
-                key={t}
-                onClick={() => { setTab(t); clearErr(); }}
-                className="flex-1 py-2 rounded-[8px] text-xs font-semibold transition-all duration-150"
-                style={{
-                  backgroundColor: tab === t ? 'var(--color-bg-card)' : 'transparent',
-                  color: tab === t ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
-                  boxShadow: tab === t ? '0 1px 3px rgba(0,0,0,0.15)' : 'none',
-                }}
-              >
-                {t === 'signin' ? 'Sign In' : 'Create Account'}
-              </button>
-            ))}
-          </div>
-
-          {/* ── SIGN IN ─────────────────────────────────────────────────── */}
-          {tab === 'signin' && (
-            <div className="flex flex-col gap-5">
-              <div className="mb-1">
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--color-text-primary)' }}>Welcome back</h2>
-                <p className="text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>Sign in to your account</p>
-              </div>
-
-              {errMsg && <ErrBox msg={errMsg} />}
-
-              <div>
-                <label style={labelStyle}>Email address</label>
-                <EmailInput
-                  value={siEmail}
-                  onChange={v => { setSiEmail(v); clearErr(); }}
-                  onEnter={handleSignIn}
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>Password</label>
-                  <button
-                    type="button"
-                    className="text-[10px] font-semibold uppercase tracking-wide transition-opacity hover:opacity-70"
-                    style={{ color: 'var(--color-accent-hover)' }}
-                    onClick={() => { setForgotEmail(siEmail); setForgotMode(true); clearErr(); }}
-                  >
-                    Forgot?
-                  </button>
-                </div>
-                <PasswordInput
-                  value={siPass}
-                  onChange={v => { setSiPass(v); clearErr(); }}
-                  onEnter={handleSignIn}
-                />
-              </div>
-
-              <PrimaryBtn onClick={handleSignIn} loading={loading}>
-                {!loading && <Lock className="w-4 h-4" />}
-                Sign In
-              </PrimaryBtn>
-
-              <p className="text-center text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                No account?{' '}
-                <button
-                  onClick={() => { setTab('signup'); clearErr(); }}
-                  className="font-semibold transition-opacity hover:opacity-75"
-                  style={{ color: 'var(--color-accent-hover)' }}
-                >
-                  Create one <ArrowRight className="w-3 h-3 inline" />
-                </button>
-              </p>
-            </div>
+    <div className="ui-container py-10 sm:py-14 lg:py-20">
+      <div className="mx-auto grid max-w-5xl items-start gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,27rem)] lg:gap-20">
+        <div className="lg:pt-6">
+          <h1 className="t-h1">{heading}</h1>
+          <p className="t-lead mt-4" style={{ maxWidth: '36ch' }}>{subheading}</p>
+          {mode === 'signup' && (
+            <ul className="mt-8 hidden flex-col gap-3 lg:flex">
+              {BENEFITS[role].map(item => (
+                <li key={item} className="flex items-start gap-3 t-secondary">
+                  <Check size={19} aria-hidden style={{ color: 'var(--color-accent)', marginTop: 3 }} />
+                  {item}
+                </li>
+              ))}
+            </ul>
           )}
+        </div>
 
-          {/* ── SIGN UP ─────────────────────────────────────────────────── */}
-          {tab === 'signup' && (
-            <div className="flex flex-col gap-4">
-              <div className="mb-1">
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--color-text-primary)' }}>Join FINODIV</h2>
-                <p className="text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>Start your financial education journey</p>
-              </div>
-
-              {errMsg && <ErrBox msg={errMsg} />}
-
-              {/* Role selector */}
-              <div>
-                <label style={labelStyle}>I am a…</label>
-                <div className="flex gap-2">
-                  {([
-                    { role: 'LEARNER',  label: 'Learner'  },
-                    { role: 'EDUCATOR', label: 'Educator' },
-                    { role: 'EMPLOYER', label: 'Employer' },
-                  ] as const).map(({ role: r, label }) => (
-                    <button
-                      key={r}
-                      onClick={() => setSuRole(r)}
-                      className="flex-1 py-2 rounded-[8px] text-xs font-medium transition-all duration-150"
-                      style={{
-                        backgroundColor: suRole === r ? 'rgba(139,92,246,0.12)' : 'var(--color-bg-deep)',
-                        border: `1px solid ${suRole === r ? 'rgba(139,92,246,0.4)' : 'var(--color-border)'}`,
-                        color: suRole === r ? 'var(--color-accent-hover)' : 'var(--color-text-muted)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Full name */}
-              <div>
-                <label style={labelStyle}>Full name</label>
-                <div className="relative">
-                  <User
-                    className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none"
-                    style={{ color: 'var(--color-text-muted)' }}
-                    aria-hidden="true"
-                  />
-                  <NameInput value={suName} onChange={v => { setSuName(v); clearErr(); }} />
-                </div>
-              </div>
-
-              {/* Email */}
-              <div>
-                <label style={labelStyle}>Email address</label>
-                <EmailInput value={suEmail} onChange={v => { setSuEmail(v); clearErr(); }} />
-              </div>
-
-              {/* Password */}
-              <div>
-                <label style={labelStyle}>
-                  Password <span style={{ textTransform: 'none', fontWeight: 400 }}>(min. 8 chars)</span>
-                </label>
-                <PasswordInput
-                  value={suPass}
-                  onChange={v => { setSuPass(v); clearErr(); }}
-                  placeholder="Create a password"
-                />
-              </div>
-
-              {/* Confirm */}
-              <div>
-                <label style={labelStyle}>Confirm password</label>
-                <PasswordInput
-                  value={suConfirm}
-                  onChange={v => { setSuConfirm(v); clearErr(); }}
-                  placeholder="Repeat password"
-                  onEnter={handleSignUp}
-                />
-              </div>
-
-              <PrimaryBtn onClick={handleSignUp} loading={loading}>
-                {loading ? 'Creating account…' : 'Create My Account'}
-              </PrimaryBtn>
-
-              <p className="text-center text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                Already a member?{' '}
-                <button
-                  onClick={() => { setTab('signin'); clearErr(); }}
-                  className="font-semibold transition-opacity hover:opacity-75"
-                  style={{ color: 'var(--color-accent-hover)' }}
-                >
-                  Sign in
-                </button>
+        <div className="ui-card p-6 sm:p-8" style={{ borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-md)' }}>
+          {forgot ? (
+            <div>
+              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>Reset your password</h2>
+              <p className="mt-3 t-secondary">
+                Email our support team from the address you signed up with and we will reset your password for you,
+                usually within a working day.
               </p>
+              <ButtonAnchor className="mt-6" block href={mailto('Password reset request')} icon={Mail}>Email {SUPPORT_EMAIL}</ButtonAnchor>
+              <Button className="mt-3" block variant="ghost" onClick={() => setForgot(false)}>Back to log in</Button>
             </div>
+          ) : (
+            <form onSubmit={handleSubmit} noValidate>
+              <Segmented
+                label="Log in or create an account"
+                className="mb-7 w-full [&>button]:flex-1 [&>button]:justify-center"
+                value={mode}
+                onChange={switchMode}
+                options={[{ value: 'signin', label: 'Log in' }, { value: 'signup', label: 'Create account' }]}
+              />
+
+              {serverError && <Notice tone="danger" className="mb-5">{serverError}</Notice>}
+
+              <div className="flex flex-col gap-5">
+                {mode === 'signup' && (
+                  <fieldset>
+                    <legend className="ui-label">I am joining as</legend>
+                    <div className="grid gap-2">
+                      {ROLES.map(({ value, label, description, icon: Icon }) => {
+                        const selected = role === value;
+                        return (
+                          <label
+                            key={value}
+                            className="flex cursor-pointer items-center gap-3 px-3.5 py-3"
+                            style={{
+                              borderRadius: 'var(--radius-md)',
+                              border: `1px solid ${selected ? 'var(--color-accent)' : 'var(--color-border-strong)'}`,
+                              background: selected ? 'var(--color-accent-soft)' : 'var(--color-bg-card)',
+                              transition: 'border-color 0.15s, background-color 0.15s',
+                            }}
+                          >
+                            <input type="radio" name="role" value={value} checked={selected} onChange={() => setRole(value)} className="ui-check" />
+                            <Icon size={18} aria-hidden style={{ color: selected ? 'var(--color-accent)' : 'var(--color-text-muted)' }} />
+                            <span className="min-w-0">
+                              <span className="block" style={{ fontWeight: 600, fontSize: 14.5 }}>{label}</span>
+                              <span className="block t-caption">{description}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
+
+                {mode === 'signup' && (
+                  <Field label="Full name" htmlFor="name" error={errors.name}>
+                    <Input id="name" icon={UserRound} value={name} onChange={e => setName(e.target.value)} autoComplete="name" aria-invalid={!!errors.name || undefined} />
+                  </Field>
+                )}
+
+                <Field label="Email address" htmlFor="email" error={errors.email}>
+                  <Input id="email" icon={Mail} type="email" inputMode="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" aria-invalid={!!errors.email || undefined} />
+                </Field>
+
+                <Field label="Password" htmlFor="password" error={errors.password} hint={mode === 'signup' ? 'At least 8 characters.' : undefined}>
+                  <PasswordInput id="password" value={password} onChange={setPassword} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} invalid={!!errors.password} />
+                </Field>
+
+                {mode === 'signup' && (
+                  <Field label="Confirm password" htmlFor="confirm" error={errors.confirm}>
+                    <PasswordInput id="confirm" value={confirm} onChange={setConfirm} autoComplete="new-password" invalid={!!errors.confirm} />
+                  </Field>
+                )}
+
+                {mode === 'signin' && (
+                  <button type="button" className="ui-link -mt-2 self-start t-small" onClick={() => { setForgot(true); setServerError(''); }}>
+                    Forgot your password?
+                  </button>
+                )}
+
+                <Button type="submit" size="lg" block loading={loading}>
+                  {mode === 'signin' ? 'Log in' : 'Create account'}
+                </Button>
+              </div>
+            </form>
           )}
         </div>
       </div>
     </div>
-  );
-};
-
-// Separate inline component to avoid hook-in-callback issues
-const NameInput: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => {
-  const [focused, setFocused] = useState(false);
-  return (
-    <input
-      type="text"
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      placeholder="Your full name"
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      style={{
-        ...inputStyle,
-        borderColor: focused ? 'rgba(139,92,246,0.6)' : 'var(--color-border)',
-      }}
-    />
   );
 };
 

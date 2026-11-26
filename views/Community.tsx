@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from 'convex/react';
 import { UserRole } from '../types';
 import { getSession } from '../services/session';
@@ -6,14 +6,12 @@ import { convex } from '../services/convex';
 import { api } from '../convex/_generated/api';
 import { Id } from '../convex/_generated/dataModel';
 import {
-  Send, Pin, ShieldCheck, Trash2, X, XCircle, Loader2,
-  Plus, Hash, LogIn, LogOut as LeaveIcon, Check,
-  MessageSquare, AlertCircle, ImagePlus,
-  Mic, Play, Square, Volume2, ChevronLeft,
-  Search, Settings, Users, Lock,
+  Hash, ImagePlus, Image as ImageIcon, Lock, LogIn, LogOut, Menu, MessagesSquare, Mic, Pause, Pin, Play, Plus,
+  Search, Send, ShieldCheck, Square, Trash2, X,
 } from 'lucide-react';
+import { Avatar, Button, Dialog, EmptyState, Field, IconButton, Input, Spinner, Textarea } from '../components/ds';
 
-interface CommunityProps { role: UserRole; }
+interface CommunityProps { role: UserRole }
 interface ChatRoom {
   _id: Id<'chatRooms'>; name: string; slug: string;
   description: string; iconColor: string; isActive: boolean;
@@ -25,913 +23,606 @@ interface Message {
   audioDuration?: number; imageUrl?: string; audioUrl?: string;
   isPinned: boolean; userName: string; userRole: string; userAvatar?: string;
 }
-interface CurrentUser { id: string; name: string; avatarUrl: string; }
+interface CurrentUser { id: string; name: string; avatarUrl: string }
 
-const fmt = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const fmtDate = (ts: number) => {
-  const d = new Date(ts), t = new Date();
-  if (d.toDateString() === t.toDateString()) return 'Today';
-  const y = new Date(t); y.setDate(t.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+const ROOM_COLORS = ['#7C3AED', '#2563EB', '#0891B2', '#059669', '#D97706', '#DC2626', '#DB2777', '#4B5563'];
+
+const timeOf = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dayOf = (ts: number) => {
+  const d = new Date(ts);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
 };
-const fmtDur = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+const duration = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+const BAR_HEIGHTS = Array.from({ length: 28 }, (_, i) => 5 + Math.round(Math.abs(Math.sin(i * 1.3) * 7 + Math.cos(i * 0.6) * 5)));
 
-const COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16'];
-
-/* ─── Toast ─────────────────────────────────────────────────────── */
-const Toast: React.FC<{ msg: string; onClose: () => void }> = ({ msg, onClose }) => (
-  <div style={{
-    position: 'fixed', bottom: 80, left: '50%', transform: 'translateX(-50%)',
-    zIndex: 200, display: 'flex', alignItems: 'center', gap: 10,
-    padding: '12px 20px', borderRadius: 14,
-    background: 'rgba(220,38,38,0.95)', backdropFilter: 'blur(12px)',
-    color: '#fff', boxShadow: '0 8px 32px rgba(220,38,38,0.35)',
-    fontSize: 13, fontWeight: 600,
-  }}>
-    <AlertCircle style={{ width: 15, height: 15, flexShrink: 0 }} />
-    {msg}
-    <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.6)', padding: 0, marginLeft: 4 }}>
-      <X style={{ width: 13, height: 13 }} />
-    </button>
-  </div>
+const RoomTile: React.FC<{ room: Pick<ChatRoom, 'name' | 'iconColor'>; size?: number }> = ({ room, size = 40 }) => (
+  <span
+    aria-hidden
+    className="inline-flex shrink-0 items-center justify-center"
+    style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), background: room.iconColor || 'var(--color-accent-solid)', color: '#FFFFFF', fontWeight: 700, fontSize: Math.round(size * 0.42) }}
+  >
+    {(room.name?.[0] ?? '#').toUpperCase()}
+  </span>
 );
 
-/* ─── Audio player ───────────────────────────────────────────────── */
-const AudioMsg: React.FC<{ url: string; duration?: number; own: boolean }> = ({ url, duration, own }) => {
-  const [playing, setPlaying] = useState(false);
-  const [cur, setCur] = useState(0);
-  const [total, setTotal] = useState(duration ?? 0);
+const VoiceNote: React.FC<{ url: string; seconds?: number; own: boolean }> = ({ url, seconds, own }) => {
   const ref = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [total, setTotal] = useState(seconds ?? 0);
+
   const toggle = () => {
-    if (!ref.current) return;
-    if (playing) { ref.current.pause(); setPlaying(false); }
-    else { ref.current.play(); setPlaying(true); }
+    const audio = ref.current;
+    if (!audio) return;
+    if (playing) { audio.pause(); setPlaying(false); }
+    else { audio.play(); setPlaying(true); }
   };
+
+  const progress = total > 0 ? current / total : 0;
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', minWidth: 200, maxWidth: 280 }}>
-      <audio ref={ref} src={url}
-        onTimeUpdate={e => setCur(Math.floor((e.target as HTMLAudioElement).currentTime))}
-        onLoadedMetadata={e => { const d = (e.target as HTMLAudioElement).duration; if (isFinite(d)) setTotal(Math.floor(d)); }}
-        onEnded={() => { setPlaying(false); setCur(0); if (ref.current) ref.current.currentTime = 0; }}
+    <div className="flex min-w-[220px] max-w-[300px] items-center gap-3 px-3 py-2.5">
+      <audio
+        ref={ref}
+        src={url}
+        preload="metadata"
+        onTimeUpdate={e => setCurrent(Math.floor(e.currentTarget.currentTime))}
+        onLoadedMetadata={e => { const d = e.currentTarget.duration; if (Number.isFinite(d)) setTotal(Math.floor(d)); }}
+        onEnded={e => { setPlaying(false); setCurrent(0); e.currentTarget.currentTime = 0; }}
       />
-      <button onClick={toggle} style={{
-        width: 36, height: 36, borderRadius: '50%', border: 'none', cursor: 'pointer', flexShrink: 0,
-        background: own ? 'rgba(255,255,255,0.2)' : 'rgba(99,102,241,0.15)',
-        color: own ? '#fff' : '#818cf8',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        {playing ? <Square style={{ width: 11, height: 11 }} /> : <Play style={{ width: 11, height: 11, marginLeft: 1 }} />}
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={playing ? 'Pause voice note' : 'Play voice note'}
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+        style={{ background: own ? 'rgba(255,255,255,0.22)' : 'var(--color-accent-soft)', color: own ? '#FFFFFF' : 'var(--color-accent)' }}
+      >
+        {playing ? <Pause size={15} /> : <Play size={15} style={{ marginLeft: 2 }} />}
       </button>
-      <div style={{ flex: 1, display: 'flex', gap: 2, alignItems: 'center', height: 24 }}>
-        {Array.from({ length: 24 }).map((_, i) => {
-          const h = 4 + Math.abs(Math.sin(i * 1.2) * 5 + Math.cos(i * 0.7) * 4);
-          const filled = total > 0 && i / 24 < cur / total;
-          return <div key={i} style={{
-            width: 3, height: Math.max(3, h), borderRadius: 99,
-            background: own
-              ? (filled ? '#fff' : 'rgba(255,255,255,0.3)')
-              : (filled ? '#818cf8' : 'rgba(129,140,248,0.25)'),
-            transition: 'background 0.1s',
-          }} />;
+      <span className="flex h-7 flex-1 items-center gap-[2px]" aria-hidden>
+        {BAR_HEIGHTS.map((h, i) => {
+          const played = i / BAR_HEIGHTS.length < progress;
+          return (
+            <span
+              key={i}
+              className="w-[3px] rounded-full"
+              style={{ height: h, background: own ? (played ? '#FFFFFF' : 'rgba(255,255,255,0.4)') : (played ? 'var(--color-accent)' : 'var(--color-border-strong)') }}
+            />
+          );
         })}
-      </div>
-      <span style={{ fontSize: 10, fontWeight: 700, color: own ? 'rgba(255,255,255,0.7)' : 'var(--color-text-muted)', minWidth: 32, flexShrink: 0 }}>
-        {fmtDur(playing ? cur : total)}
+      </span>
+      <span className="num shrink-0 t-caption" style={{ color: own ? 'rgba(255,255,255,0.85)' : undefined }}>
+        {duration(playing ? current : total)}
       </span>
     </div>
   );
 };
 
-/* ─── Room item in sidebar ───────────────────────────────────────── */
-const RoomItem: React.FC<{
-  room: ChatRoom; active: boolean; joined: boolean;
-  onClick: () => void; onJoin: (e: React.MouseEvent) => void; onLeave: (e: React.MouseEvent) => void;
-}> = ({ room, active, joined, onClick, onJoin, onLeave }) => {
-  const [hov, setHov] = useState(false);
-  return (
-    <div
-      onClick={onClick}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 11,
-        padding: '9px 12px', borderRadius: 12, cursor: 'pointer',
-        background: active ? `${room.iconColor}14` : hov ? 'var(--color-bg-deep)' : 'transparent',
-        border: active ? `1px solid ${room.iconColor}30` : '1px solid transparent',
-        transition: 'all 0.15s', marginBottom: 2, position: 'relative',
-      }}
-    >
-      {/* Avatar */}
-      <div style={{
-        width: 38, height: 38, borderRadius: 11, flexShrink: 0,
-        background: `linear-gradient(135deg, ${room.iconColor}cc, ${room.iconColor}88)`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: '#fff', fontWeight: 800, fontSize: 15,
-        boxShadow: active ? `0 0 14px ${room.iconColor}40` : 'none',
-      }}>
-        {room.name[0].toUpperCase()}
-      </div>
-
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <span style={{
-            fontSize: 13, fontWeight: active ? 700 : 500,
-            color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
-          }}>{room.name}</span>
-          {joined && <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399', flexShrink: 0 }} />}
-        </div>
-        {room.description && (
-          <p style={{ fontSize: 11, color: 'var(--color-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>
-            {room.description}
-          </p>
-        )}
-      </div>
-
-      {/* Join/leave on hover */}
-      {hov && (
-        <button
-          onClick={joined ? onLeave : onJoin}
-          style={{
-            position: 'absolute', right: 8, flexShrink: 0,
-            padding: '4px 10px', borderRadius: 8, fontSize: 10, fontWeight: 700,
-            border: 'none', cursor: 'pointer',
-            background: joined ? 'rgba(248,113,113,0.12)' : `${room.iconColor}20`,
-            color: joined ? '#f87171' : room.iconColor,
-          }}
-        >
-          {joined ? 'Leave' : 'Join'}
-        </button>
-      )}
-    </div>
-  );
-};
-
-/* ─── Main ───────────────────────────────────────────────────────── */
 const Community: React.FC<CommunityProps> = ({ role }) => {
-  const isAdmin = role === UserRole.ADMIN || role === UserRole.MOD;
+  const isStaff = role === UserRole.ADMIN || role === UserRole.MOD;
   const session = getSession();
 
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-  const [activeRoom, setActiveRoom]     = useState<ChatRoom | null>(null);
-  const [input, setInput]               = useState('');
-  const [sending, setSending]           = useState(false);
-  const [showPinned, setShowPinned]     = useState(true);
-  const [joiningId, setJoiningId]       = useState<string | null>(null);
-  const [toast, setToast]               = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen]   = useState(false); // mobile
-  const [roomSearch, setRoomSearch]     = useState('');
+  const [activeRoom, setActiveRoom] = useState<ChatRoom | null>(null);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [showPinned, setShowPinned] = useState(true);
+  const [joiningId, setJoiningId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [roomSearch, setRoomSearch] = useState('');
 
-  // Image
-  const [imgFile, setImgFile]     = useState<File | null>(null);
-  const [imgPrev, setImgPrev]     = useState<string | null>(null);
-  const [upImg, setUpImg]         = useState(false);
+  const [imgFile, setImgFile] = useState<File | null>(null);
+  const [imgPreview, setImgPreview] = useState<string | null>(null);
+  const [uploadingImg, setUploadingImg] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Voice
-  const [recording, setRecording]       = useState(false);
-  const [recSecs, setRecSecs]           = useState(0);
-  const [audioBlob, setAudioBlob]       = useState<Blob | null>(null);
-  const [audioPrev, setAudioPrev]       = useState<string | null>(null);
-  const [upAudio, setUpAudio]           = useState(false);
-  const mrRef    = useRef<MediaRecorder | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
+  const [audioPreview, setAudioPreview] = useState<string | null>(null);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const chatEnd  = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
 
-  // Create room
+  const [creating, setCreating] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [newName, setNewName]       = useState('');
-  const [newDesc, setNewDesc]       = useState('');
-  const [newColor, setNewColor]     = useState('#6366f1');
-  const [creating, setCreating]     = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newColor, setNewColor] = useState(ROOM_COLORS[0]);
 
-  const rooms    = useQuery(api.community.listRooms) ?? [];
+  const rooms = (useQuery(api.community.listRooms) ?? []) as ChatRoom[];
   const messages = useQuery(api.community.listMessagesWithProfiles, activeRoom ? { roomId: activeRoom._id } : 'skip') as Message[] | undefined;
   const memberIds = useQuery(api.community.getUserMemberships, session ? { userId: session.userId } : 'skip');
-  const joinedSet = new Set<string>((memberIds ?? []).map(String));
+  const joined = new Set<string>((memberIds ?? []).map(String));
 
   useEffect(() => {
     if (!session) return;
     convex.query(api.profiles.getByUserId, { userId: session.userId }).then((p: any) => {
-      setCurrentUser({ id: session.userId, name: p?.name || session.email?.split('@')[0] || 'User', avatarUrl: p?.avatarUrl || '' });
+      setCurrentUser({ id: session.userId, name: p?.name || session.email?.split('@')[0] || 'You', avatarUrl: p?.avatarUrl || '' });
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!activeRoom && rooms.length > 0) {
-      const first = memberIds && memberIds.length > 0
-        ? rooms.find(r => memberIds.map(String).includes(String(r._id))) ?? rooms[0]
-        : rooms[0];
-      setActiveRoom(first ?? null);
-    }
-  }, [rooms, memberIds]);
+    if (activeRoom || rooms.length === 0) return;
+    const firstJoined = memberIds?.length ? rooms.find(r => memberIds.map(String).includes(String(r._id))) : undefined;
+    setActiveRoom(firstJoined ?? rooms[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rooms.length, memberIds]);
 
-  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages?.length]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages?.length, activeRoom?._id]);
   useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
 
-  const showToast = (m: string) => { setToast(m); setTimeout(() => setToast(null), 4000); };
+  const notify = (message: string) => {
+    setToast(message);
+    window.setTimeout(() => setToast(null), 4000);
+  };
 
   const joinRoom = async (room: ChatRoom) => {
     if (!currentUser) return;
     setJoiningId(String(room._id));
-    try { await convex.mutation(api.community.joinRoom, { roomId: room._id, userId: currentUser.id }); setActiveRoom(room); }
-    catch (e: any) { showToast(e.message ?? 'Failed to join'); }
+    try {
+      await convex.mutation(api.community.joinRoom, { roomId: room._id, userId: currentUser.id });
+      setActiveRoom(room);
+    } catch (e: any) {
+      notify(e?.message ?? 'You could not join this room. Try again.');
+    }
     setJoiningId(null);
   };
 
   const leaveRoom = async (room: ChatRoom) => {
     if (!currentUser) return;
     try { await convex.mutation(api.community.leaveRoom, { roomId: room._id, userId: currentUser.id }); }
-    catch (e: any) { showToast(e.message ?? 'Failed to leave'); }
+    catch (e: any) { notify(e?.message ?? 'You could not leave this room. Try again.'); }
   };
 
-  const handleImg = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    if (f.size > 5 * 1024 * 1024) { showToast('Image must be under 5 MB'); return; }
-    setImgFile(f);
-    const r = new FileReader(); r.onload = ev => setImgPrev(ev.target?.result as string); r.readAsDataURL(f);
+  const pickImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { notify('Images must be smaller than 5 MB.'); return; }
+    setImgFile(file);
+    const reader = new FileReader();
+    reader.onload = ev => setImgPreview(ev.target?.result as string);
+    reader.readAsDataURL(file);
   };
-  const clearImg = () => { setImgFile(null); setImgPrev(null); };
+  const clearImage = () => { setImgFile(null); setImgPreview(null); };
 
-  const startRec = async () => {
-    if (imgFile) { showToast('Clear image before recording'); return; }
+  const startRecording = async () => {
+    if (imgFile) { notify('Remove the image before recording a voice note.'); return; }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       chunksRef.current = [];
       const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
-      const mr = new MediaRecorder(stream, { mimeType: mime });
-      mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
-      mr.onstop = () => {
+      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      recorder.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      recorder.onstop = () => {
         stream.getTracks().forEach(t => t.stop());
-        const b = new Blob(chunksRef.current, { type: mime });
-        setAudioBlob(b); setAudioPrev(URL.createObjectURL(b));
+        const blob = new Blob(chunksRef.current, { type: mime });
+        setAudioBlob(blob);
+        setAudioPreview(URL.createObjectURL(blob));
       };
-      mr.start(200); mrRef.current = mr;
-      setRecording(true); setRecSecs(0);
+      recorder.start(200);
+      recorderRef.current = recorder;
+      setRecording(true);
+      setRecSecs(0);
       timerRef.current = setInterval(() => setRecSecs(s => s + 1), 1000);
-    } catch { showToast('Mic access denied'); }
+    } catch {
+      notify('FINODIV needs microphone access to record. Allow it in your browser settings.');
+    }
   };
 
-  const stopRec = () => { mrRef.current?.stop(); mrRef.current = null; setRecording(false); if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; } };
-  const cancelRec = () => {
-    stopRec(); setAudioBlob(null);
-    if (audioPrev) { URL.revokeObjectURL(audioPrev); setAudioPrev(null); }
+  const stopRecording = () => {
+    recorderRef.current?.stop();
+    recorderRef.current = null;
+    setRecording(false);
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+  };
+
+  const discardRecording = () => {
+    stopRecording();
+    setAudioBlob(null);
+    if (audioPreview) { URL.revokeObjectURL(audioPreview); setAudioPreview(null); }
     setRecSecs(0);
   };
 
-  const handleSend = async () => {
+  const upload = async (blob: Blob) => {
+    const url = await convex.mutation(api.community.generateUploadUrl, {});
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+    return (await res.json()).storageId as Id<'_storage'>;
+  };
+
+  const send = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if ((!input.trim() && !imgFile && !audioBlob) || !currentUser || !activeRoom || sending) return;
-    const text = input.trim(); setInput(''); setSending(true);
-    let imgId: Id<'_storage'> | undefined;
-    let audId: Id<'_storage'> | undefined;
-    const audDur = audioBlob ? recSecs : undefined;
+    const text = input.trim();
+    setInput('');
+    setSending(true);
+    let imageStorageId: Id<'_storage'> | undefined;
+    let audioStorageId: Id<'_storage'> | undefined;
+    const audioDuration = audioBlob ? recSecs : undefined;
 
     if (imgFile) {
-      setUpImg(true);
-      try {
-        const url = await convex.mutation(api.community.generateUploadUrl, {});
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': imgFile.type }, body: imgFile });
-        imgId = (await res.json()).storageId;
-      } catch (e: any) { showToast('Image upload failed'); setSending(false); setUpImg(false); if (text) setInput(text); return; }
-      setUpImg(false); clearImg();
+      setUploadingImg(true);
+      try { imageStorageId = await upload(imgFile); }
+      catch { notify('The image did not upload. Try again.'); setSending(false); setUploadingImg(false); if (text) setInput(text); return; }
+      setUploadingImg(false);
+      clearImage();
     }
 
     if (audioBlob) {
-      setUpAudio(true);
-      try {
-        const url = await convex.mutation(api.community.generateUploadUrl, {});
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': audioBlob.type }, body: audioBlob });
-        audId = (await res.json()).storageId;
-      } catch (e: any) { showToast('Audio upload failed'); setSending(false); setUpAudio(false); return; }
-      setUpAudio(false); setAudioBlob(null);
-      if (audioPrev) { URL.revokeObjectURL(audioPrev); setAudioPrev(null); }
+      setUploadingAudio(true);
+      try { audioStorageId = await upload(audioBlob); }
+      catch { notify('The voice note did not upload. Try again.'); setSending(false); setUploadingAudio(false); return; }
+      setUploadingAudio(false);
+      setAudioBlob(null);
+      if (audioPreview) { URL.revokeObjectURL(audioPreview); setAudioPreview(null); }
       setRecSecs(0);
     }
 
     try {
       await convex.mutation(api.community.sendMessage, {
-        roomId: activeRoom._id, userId: currentUser.id, content: text || '',
-        imageStorageId: imgId, audioStorageId: audId, audioDuration: audDur,
+        roomId: activeRoom._id, userId: currentUser.id, content: text,
+        imageStorageId, audioStorageId, audioDuration,
       });
-    } catch (e: any) { if (text) setInput(text); showToast('Message not sent'); }
+    } catch {
+      if (text) setInput(text);
+      notify('Your message was not sent. Try again.');
+    }
     setSending(false);
   };
 
-  const handleCreate = async () => {
+  const createRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!newName.trim() || !currentUser) return;
     setCreating(true);
     const slug = newName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '') + '-' + Date.now().toString(36);
     try {
-      const roomId = await convex.mutation(api.community.createRoom, { name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, createdBy: currentUser.id });
+      const roomId = await convex.mutation(api.community.createRoom, {
+        name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, createdBy: currentUser.id,
+      });
       await convex.mutation(api.community.joinRoom, { roomId, userId: currentUser.id });
-      setTimeout(() => { const r = rooms.find(x => String(x._id) === String(roomId)); if (r) setActiveRoom(r); }, 600);
-    } catch (e: any) { showToast(e.message ?? 'Failed to create room'); }
-    setCreating(false); setNewName(''); setNewDesc(''); setNewColor('#6366f1'); setShowCreate(false);
+      window.setTimeout(() => {
+        const room = rooms.find(r => String(r._id) === String(roomId));
+        if (room) setActiveRoom(room);
+      }, 600);
+      setShowCreate(false);
+      setNewName(''); setNewDesc(''); setNewColor(ROOM_COLORS[0]);
+    } catch (err: any) {
+      notify(err?.message ?? 'The room was not created. Try again.');
+    }
+    setCreating(false);
   };
 
-  const isMember = activeRoom ? joinedSet.has(String(activeRoom._id)) : false;
+  const isMember = activeRoom ? joined.has(String(activeRoom._id)) : false;
   const pinned = (messages ?? []).filter(m => m.isPinned);
-  const grouped = (messages ?? []).reduce<Array<{ date: string; msgs: Message[] }>>((acc, m) => {
-    const d = fmtDate(m._creationTime); const last = acc[acc.length - 1];
-    if (last?.date === d) last.msgs.push(m); else acc.push({ date: d, msgs: [m] });
+  const groups = (messages ?? []).reduce<Array<{ day: string; items: Message[] }>>((acc, m) => {
+    const day = dayOf(m._creationTime);
+    const last = acc[acc.length - 1];
+    if (last?.day === day) last.items.push(m); else acc.push({ day, items: [m] });
     return acc;
   }, []);
+  const filteredRooms = rooms.filter(r => r.name.toLowerCase().includes(roomSearch.trim().toLowerCase()));
+  const canSend = (input.trim().length > 0 || !!imgFile || !!audioBlob) && !sending;
 
-  const filteredRooms = rooms.filter(r => r.name.toLowerCase().includes(roomSearch.toLowerCase()));
-  const canSend = (input.trim().length > 0 || imgFile || audioBlob) && !sending;
-
-  /* ── Sidebar content (shared between desktop + mobile drawer) ── */
-  const SidebarContent = (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Header */}
-      <div style={{ padding: '20px 16px 14px', flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ width: 32, height: 32, borderRadius: 10, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <MessageSquare style={{ width: 15, height: 15, color: '#fff' }} />
-            </div>
-            <span style={{ fontSize: 14, fontWeight: 800, color: 'var(--color-text-primary)', letterSpacing: '-0.02em' }}>Chats</span>
-          </div>
-          {currentUser && (
-            <button onClick={() => setShowCreate(true)} style={{
-              width: 30, height: 30, borderRadius: 9, border: 'none', cursor: 'pointer',
-              background: 'rgba(99,102,241,0.12)', color: '#818cf8',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              transition: 'all 0.15s',
-            }}
-              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(99,102,241,0.2)'; (e.currentTarget as HTMLElement).style.color = '#a5b4fc'; }}
-              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(99,102,241,0.12)'; (e.currentTarget as HTMLElement).style.color = '#818cf8'; }}
-              title="New room"
-            >
-              <Plus style={{ width: 14, height: 14 }} />
-            </button>
-          )}
-        </div>
-
-        {/* Search */}
-        <div style={{ position: 'relative' }}>
-          <Search style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', width: 13, height: 13, color: 'var(--color-text-muted)' }} />
-          <input
-            value={roomSearch} onChange={e => setRoomSearch(e.target.value)}
-            placeholder="Search rooms…"
-            style={{
-              width: '100%', padding: '8px 10px 8px 30px', borderRadius: 10,
-              background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)',
-              color: 'var(--color-text-primary)', fontSize: 12, outline: 'none',
-              fontFamily: 'inherit', boxSizing: 'border-box',
-            }}
-          />
-        </div>
+  const roomList = (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-5">
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>Chats</h1>
+        {currentUser && <IconButton icon={Plus} label="Create a room" outline onClick={() => setShowCreate(true)} />}
       </div>
-
-      {/* Room list */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '0 10px' }} className="custom-scrollbar">
-        <p style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.15em', textTransform: 'uppercase', color: 'var(--color-text-muted)', padding: '4px 4px 8px', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Hash style={{ width: 10, height: 10 }} /> Rooms · {rooms.length}
-        </p>
+      <div className="px-4 pb-3">
+        <label htmlFor="room-search" className="visually-hidden">Search rooms</label>
+        <Input id="room-search" icon={Search} value={roomSearch} onChange={e => setRoomSearch(e.target.value)} placeholder="Search rooms" style={{ height: 40 }} />
+      </div>
+      <nav aria-label="Rooms" className="custom-scrollbar flex-1 overflow-y-auto px-2 pb-3">
         {filteredRooms.length === 0 && (
-          <p style={{ fontSize: 12, color: 'var(--color-text-muted)', padding: '8px 4px' }}>
-            {roomSearch ? 'No rooms match' : 'No rooms yet'}
-          </p>
+          <p className="px-3 py-2 t-small t-muted">{roomSearch ? 'No rooms match that search.' : 'No rooms yet. Create the first one.'}</p>
         )}
-        {filteredRooms.map(room => (
-          <RoomItem key={String(room._id)} room={room}
-            active={activeRoom?._id === room._id}
-            joined={joinedSet.has(String(room._id))}
-            onClick={() => { setActiveRoom(room); setSidebarOpen(false); }}
-            onJoin={e => { e.stopPropagation(); joinRoom(room); }}
-            onLeave={e => { e.stopPropagation(); leaveRoom(room); }}
-          />
-        ))}
-      </div>
-
-      {/* Footer: current user */}
+        {filteredRooms.map(room => {
+          const active = activeRoom?._id === room._id;
+          const member = joined.has(String(room._id));
+          return (
+            <button
+              key={String(room._id)}
+              type="button"
+              onClick={() => { setActiveRoom(room); setDrawerOpen(false); }}
+              aria-current={active ? 'true' : undefined}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+              style={{ borderRadius: 'var(--radius-md)', background: active ? 'var(--color-accent-soft)' : 'transparent', transition: 'background-color 0.15s' }}
+            >
+              <RoomTile room={room} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate" style={{ fontWeight: 600, fontSize: 14.5, color: active ? 'var(--color-accent-ink)' : 'var(--color-text-primary)' }}>{room.name}</span>
+                  {member && <span className="shrink-0 t-caption" style={{ color: 'var(--color-success)' }}>Joined</span>}
+                </span>
+                {room.description && <span className="block truncate t-caption">{room.description}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
       {currentUser && (
-        <div style={{ padding: '10px 14px', borderTop: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-          <img src={currentUser.avatarUrl || `https://i.pravatar.cc/100?u=${currentUser.id}`}
-            style={{ width: 32, height: 32, borderRadius: 9, objectFit: 'cover', border: '1px solid var(--color-border)', flexShrink: 0 }} alt="" />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentUser.name}</p>
-            <p style={{ fontSize: 10, color: '#34d399', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#34d399', display: 'inline-block' }} /> Online
-            </p>
-          </div>
+        <div className="flex items-center gap-3 px-4 py-3" style={{ borderTop: '1px solid var(--color-border)' }}>
+          <Avatar name={currentUser.name} src={currentUser.avatarUrl || null} size={34} />
+          <p className="min-w-0 flex-1 truncate t-small" style={{ fontWeight: 600 }}>{currentUser.name}</p>
         </div>
       )}
     </div>
   );
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden', background: 'var(--color-bg-primary)', position: 'relative' }}>
-      {toast && <Toast msg={toast} onClose={() => setToast(null)} />}
-
-      {/* ── Desktop sidebar ─────────────────────────────────────────── */}
-      <aside className="hidden md:block" style={{
-        width: 256, flexShrink: 0,
-        borderRight: '1px solid var(--color-border)',
-        background: 'var(--color-bg-card)',
-        height: '100%', overflow: 'hidden',
-      }}>
-        {SidebarContent}
-      </aside>
-
-      {/* ── Mobile sidebar overlay ──────────────────────────────────── */}
-      {sidebarOpen && (
-        <div
-          style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex' }}
-          className="md:hidden"
-        >
-          <div onClick={() => setSidebarOpen(false)} style={{ flex: 1, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }} />
-          <div style={{ width: 280, background: 'var(--color-bg-card)', borderLeft: '1px solid var(--color-border)', height: '100%', overflow: 'hidden' }}>
-            {SidebarContent}
-          </div>
+    <div className="relative flex h-full min-h-0" style={{ background: 'var(--color-bg-primary)' }}>
+      {toast && (
+        <div role="alert" className="ui-swap fixed bottom-24 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-3 px-4 py-3 t-small md:bottom-8" style={{ borderRadius: 'var(--radius-md)', background: 'var(--color-text-primary)', color: 'var(--color-bg-primary)', boxShadow: 'var(--shadow-lg)', maxWidth: 'calc(100vw - 32px)' }}>
+          {toast}
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="opacity-70"><X size={16} /></button>
         </div>
       )}
 
-      {/* ── Main chat area ──────────────────────────────────────────── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+      <aside className="hidden w-[300px] shrink-0 md:block" style={{ background: 'var(--color-bg-card)', borderRight: '1px solid var(--color-border)' }}>
+        {roomList}
+      </aside>
 
-        {/* ── Top bar ────────────────────────────────────────────── */}
-        <header style={{
-          height: 64, flexShrink: 0,
-          background: 'var(--color-bg-card)',
-          borderBottom: '1px solid var(--color-border)',
-          display: 'flex', alignItems: 'center', padding: '0 20px', gap: 12,
-        }}>
-          {/* Mobile menu */}
-          <button className="md:hidden" onClick={() => setSidebarOpen(true)} style={{
-            width: 36, height: 36, borderRadius: 10, background: 'var(--color-bg-deep)',
-            border: '1px solid var(--color-border)', cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-muted)', flexShrink: 0,
-          }}>
-            <ChevronLeft style={{ width: 16, height: 16, transform: 'rotate(180deg)' }} />
-          </button>
+      {drawerOpen && (
+        <div className="fixed inset-0 z-[90] flex md:hidden" role="dialog" aria-modal="true" aria-label="Rooms">
+          <div className="h-full w-[86%] max-w-[320px]" style={{ background: 'var(--color-bg-card)', boxShadow: 'var(--shadow-lg)' }}>{roomList}</div>
+          <button type="button" aria-label="Close rooms" className="flex-1" style={{ background: 'var(--color-overlay)' }} onClick={() => setDrawerOpen(false)} />
+        </div>
+      )}
 
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center gap-3 px-3 sm:px-5" style={{ background: 'var(--color-bg-card)', borderBottom: '1px solid var(--color-border)' }}>
+          <IconButton icon={Menu} label="Show rooms" className="md:hidden" onClick={() => setDrawerOpen(true)} />
           {activeRoom ? (
             <>
-              <div style={{
-                width: 38, height: 38, borderRadius: 11, flexShrink: 0,
-                background: `linear-gradient(135deg, ${activeRoom.iconColor}cc, ${activeRoom.iconColor}88)`,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color: '#fff', fontWeight: 800, fontSize: 16,
-                boxShadow: `0 0 16px ${activeRoom.iconColor}30`,
-              }}>{activeRoom.name[0].toUpperCase()}</div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <h2 style={{ fontSize: 15, fontWeight: 800, color: 'var(--color-text-primary)', letterSpacing: '-0.02em', lineHeight: 1 }}>{activeRoom.name}</h2>
-                <p style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 3, display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399', display: 'inline-block' }} />
-                  {activeRoom.description || 'Chat room'}
-                </p>
+              <RoomTile room={activeRoom} size={38} />
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate" style={{ fontFamily: 'var(--font-sans)', fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' }}>{activeRoom.name}</h2>
+                {activeRoom.description && <p className="truncate t-caption">{activeRoom.description}</p>}
               </div>
-
-              {/* Pinned toggle */}
               {pinned.length > 0 && (
-                <button onClick={() => setShowPinned(v => !v)} style={{
-                  display: 'flex', alignItems: 'center', gap: 5, padding: '5px 12px',
-                  borderRadius: 9, background: showPinned ? 'rgba(99,102,241,0.1)' : 'var(--color-bg-deep)',
-                  border: `1px solid ${showPinned ? 'rgba(99,102,241,0.25)' : 'var(--color-border)'}`,
-                  color: showPinned ? '#818cf8' : 'var(--color-text-muted)',
-                  fontSize: 11, fontWeight: 600, cursor: 'pointer',
-                }}>
-                  <Pin style={{ width: 11, height: 11 }} /> {pinned.length}
-                </button>
+                <Button size="sm" variant="ghost" icon={Pin} onClick={() => setShowPinned(v => !v)} aria-pressed={showPinned}>
+                  <span className="num">{pinned.length}</span><span className="visually-hidden"> pinned messages</span>
+                </Button>
               )}
-
-              {/* Join / Leave */}
-              {currentUser && (
-                isMember ? (
-                  <button onClick={() => leaveRoom(activeRoom)} style={{
-                    display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
-                    borderRadius: 10, background: 'transparent',
-                    border: '1px solid var(--color-border)', cursor: 'pointer',
-                    color: 'var(--color-text-muted)', fontSize: 12, fontWeight: 600,
-                    transition: 'all 0.15s',
-                  }}
-                    onMouseEnter={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = '#f87171'; el.style.color = '#f87171'; }}
-                    onMouseLeave={e => { const el = e.currentTarget as HTMLElement; el.style.borderColor = 'var(--color-border)'; el.style.color = 'var(--color-text-muted)'; }}
-                  >
-                    <LeaveIcon style={{ width: 13, height: 13 }} /> Leave
-                  </button>
-                ) : (
-                  <button onClick={() => joinRoom(activeRoom)} disabled={joiningId === String(activeRoom._id)} style={{
-                    display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
-                    borderRadius: 10, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                    border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 700,
-                    boxShadow: '0 4px 16px rgba(99,102,241,0.35)',
-                  }}>
-                    {joiningId === String(activeRoom._id) ? <Loader2 style={{ width: 13, height: 13, animation: 'spin 1s linear infinite' }} /> : <LogIn style={{ width: 13, height: 13 }} />}
-                    Join
-                  </button>
-                )
-              )}
+              {currentUser && (isMember
+                ? <Button size="sm" variant="ghost" icon={LogOut} onClick={() => leaveRoom(activeRoom)}><span className="hidden sm:inline">Leave</span></Button>
+                : <Button size="sm" icon={LogIn} loading={joiningId === String(activeRoom._id)} onClick={() => joinRoom(activeRoom)}>Join</Button>)}
             </>
           ) : (
-            <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--color-text-primary)' }}>Chats</span>
+            <p style={{ fontWeight: 600 }}>Chats</p>
           )}
         </header>
 
-        {/* ── Pinned strip ───────────────────────────────────────── */}
         {showPinned && pinned.length > 0 && (
-          <div style={{
-            flexShrink: 0, background: 'rgba(99,102,241,0.05)',
-            borderBottom: '1px solid rgba(99,102,241,0.15)',
-            padding: '8px 20px', display: 'flex', alignItems: 'center', gap: 10,
-          }}>
-            <Pin style={{ width: 12, height: 12, color: '#818cf8', flexShrink: 0 }} />
-            <div style={{ flex: 1, overflow: 'hidden', display: 'flex', gap: 16 }}>
+          <div className="flex shrink-0 items-center gap-3 px-4 py-2 sm:px-6" style={{ background: 'var(--color-accent-soft)', borderBottom: '1px solid var(--color-border)' }}>
+            <Pin size={14} aria-hidden style={{ color: 'var(--color-accent)' }} />
+            <div className="flex min-w-0 flex-1 gap-5 overflow-hidden">
               {pinned.map(p => (
-                <span key={String(p._id)} style={{ fontSize: 12, color: '#818cf8', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 240 }}>
-                  {p.content || (p.audioUrl ? '🎤 Voice note' : p.imageUrl ? '🖼 Image' : '…')}
+                <span key={String(p._id)} className="inline-flex max-w-[260px] items-center gap-1.5 truncate t-small" style={{ color: 'var(--color-accent-ink)', fontWeight: 500 }}>
+                  {p.content || (p.audioUrl ? <><Mic size={13} aria-hidden /> Voice note</> : p.imageUrl ? <><ImageIcon size={13} aria-hidden /> Image</> : 'Message')}
                 </span>
               ))}
             </div>
-            <button onClick={() => setShowPinned(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)', padding: 4, borderRadius: 6 }}>
-              <X style={{ width: 12, height: 12 }} />
-            </button>
+            <IconButton icon={X} label="Hide pinned messages" onClick={() => setShowPinned(false)} style={{ width: 32, height: 32 }} />
           </div>
         )}
 
-        {/* ── Empty state ────────────────────────────────────────── */}
         {!activeRoom ? (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20, padding: 32 }}>
-            <div style={{
-              width: 80, height: 80, borderRadius: 24,
-              background: 'linear-gradient(135deg, rgba(99,102,241,0.1), rgba(139,92,246,0.1))',
-              border: '1px solid rgba(99,102,241,0.2)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>
-              <MessageSquare style={{ width: 34, height: 34, color: '#818cf8', opacity: 0.7 }} />
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <h3 style={{ fontSize: 18, fontWeight: 800, color: 'var(--color-text-primary)', marginBottom: 8, letterSpacing: '-0.02em' }}>Pick a room to start chatting</h3>
-              <p style={{ fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.6 }}>Select a room from the sidebar, or create your own.</p>
-            </div>
-            {currentUser && (
-              <button onClick={() => setShowCreate(true)} style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '11px 22px', borderRadius: 12,
-                background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                color: '#fff', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer',
-                boxShadow: '0 4px 20px rgba(99,102,241,0.35)',
-              }}>
-                <Plus style={{ width: 15, height: 15 }} /> Create a Room
-              </button>
-            )}
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={MessagesSquare}
+              title={rooms.length ? 'Pick a room to start chatting' : 'No rooms yet'}
+              description={rooms.length ? 'Choose a room from the list, or create your own.' : 'Create the first room and invite other learners in.'}
+              action={currentUser ? <Button icon={Plus} onClick={() => setShowCreate(true)}>Create a room</Button> : undefined}
+            />
           </div>
         ) : (
           <>
-            {/* ── Messages ─────────────────────────────────────── */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }} className="custom-scrollbar">
+            <div className="custom-scrollbar flex-1 overflow-y-auto px-3 py-4 sm:px-6">
               {messages === undefined ? (
-                <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 60 }}>
-                  <Loader2 style={{ width: 24, height: 24, color: '#818cf8', animation: 'spin 1s linear infinite' }} />
-                </div>
+                <div className="flex justify-center pt-16"><Spinner label="Loading messages" /></div>
               ) : messages.length === 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 12, opacity: 0.35, color: 'var(--color-text-muted)' }}>
-                  <Hash style={{ width: 40, height: 40 }} />
-                  <p style={{ fontSize: 14, fontWeight: 600 }}>No messages yet — say hello!</p>
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-center t-muted">
+                  <Hash size={32} aria-hidden />
+                  <p style={{ fontWeight: 600 }}>No messages yet</p>
+                  <p className="t-small">Start the conversation in {activeRoom.name}.</p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  {grouped.map(({ date, msgs }) => (
-                    <div key={date}>
-                      {/* Date divider */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '24px 0 16px' }}>
-                        <div style={{ flex: 1, height: 1, background: 'var(--color-border)' }} />
-                        <span style={{ padding: '4px 12px', borderRadius: 20, background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--color-text-muted)' }}>
-                          {date}
-                        </span>
-                        <div style={{ flex: 1, height: 1, background: 'var(--color-border)' }} />
-                      </div>
-
-                      {/* Messages in group */}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        {msgs.map((msg, idx) => {
-                          const own = msg.userId === currentUser?.id;
-                          const isStaff = msg.userRole === 'ADMIN' || msg.userRole === 'MOD';
-                          const avatar = msg.userAvatar || `https://i.pravatar.cc/100?u=${msg.userId}`;
-                          // Cluster: same user as previous message
-                          const prev = idx > 0 ? msgs[idx - 1] : null;
-                          const clustered = prev && prev.userId === msg.userId && (msg._creationTime - prev._creationTime) < 120000;
-
-                          return (
-                            <div key={String(msg._id)}
-                              style={{ display: 'flex', gap: 10, flexDirection: own ? 'row-reverse' : 'row', alignItems: 'flex-end' }}
-                              className="group"
-                            >
-                              {/* Avatar (hidden in clusters) */}
-                              {!own && (
-                                <div style={{ width: 34, flexShrink: 0, alignSelf: 'flex-end' }}>
-                                  {!clustered && (
-                                    <img src={avatar} alt="" style={{ width: 34, height: 34, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--color-border)', display: 'block' }} />
-                                  )}
+                groups.map(({ day, items }) => (
+                  <div key={day}>
+                    <div className="my-5 flex justify-center">
+                      <span className="px-3 py-1 t-caption" style={{ borderRadius: 999, background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}>{day}</span>
+                    </div>
+                    <ul className="flex flex-col gap-1">
+                      {items.map((msg, i) => {
+                        const own = msg.userId === currentUser?.id;
+                        const staff = msg.userRole === 'ADMIN' || msg.userRole === 'MOD';
+                        const prev = i > 0 ? items[i - 1] : null;
+                        const clustered = !!prev && prev.userId === msg.userId && msg._creationTime - prev._creationTime < 120000;
+                        return (
+                          <li key={String(msg._id)} className={`group flex items-end gap-2.5 ${own ? 'flex-row-reverse' : ''} ${clustered ? '' : 'mt-3'}`}>
+                            {!own && (
+                              <span className="w-8 shrink-0">
+                                {!clustered && <Avatar name={msg.userName} src={msg.userAvatar || null} size={32} />}
+                              </span>
+                            )}
+                            <div className={`flex max-w-[78%] flex-col sm:max-w-[68%] ${own ? 'items-end' : 'items-start'}`}>
+                              {!clustered && (
+                                <div className={`mb-1 flex items-center gap-2 px-1 ${own ? 'flex-row-reverse' : ''}`}>
+                                  <span className="t-small" style={{ fontWeight: 600 }}>{own ? 'You' : msg.userName}</span>
+                                  {staff && <span className="inline-flex items-center gap-1 t-caption" style={{ color: 'var(--color-accent-ink)', fontWeight: 600 }}><ShieldCheck size={12} aria-hidden /> Staff</span>}
+                                  <span className="t-caption">{timeOf(msg._creationTime)}</span>
                                 </div>
                               )}
-
-                              <div style={{ display: 'flex', flexDirection: 'column', maxWidth: '70%', alignItems: own ? 'flex-end' : 'flex-start' }}>
-                                {/* Name row — only at top of cluster */}
-                                {!clustered && (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5, flexDirection: own ? 'row-reverse' : 'row', paddingLeft: own ? 0 : 2, paddingRight: own ? 2 : 0 }}>
-                                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-primary)' }}>{own ? 'You' : msg.userName}</span>
-                                    {isStaff && (
-                                      <span style={{ display: 'flex', alignItems: 'center', gap: 3, padding: '2px 7px', borderRadius: 5, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.18)', fontSize: 9, fontWeight: 700, color: '#f87171', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-                                        <ShieldCheck style={{ width: 8, height: 8 }} /> Staff
-                                      </span>
-                                    )}
-                                    <span style={{ fontSize: 10, color: 'var(--color-text-muted)' }}>{fmt(msg._creationTime)}</span>
+                              <div className="relative">
+                                <div
+                                  className="overflow-hidden"
+                                  style={{
+                                    borderRadius: own ? '18px 18px 6px 18px' : '18px 18px 18px 6px',
+                                    background: own ? 'var(--color-accent-solid)' : 'var(--color-bg-card)',
+                                    border: own ? '1px solid transparent' : '1px solid var(--color-border)',
+                                    color: own ? '#FFFFFF' : 'var(--color-text-primary)',
+                                    outline: msg.isPinned ? '2px solid var(--color-accent)' : 'none',
+                                    outlineOffset: 2,
+                                  }}
+                                >
+                                  {msg.content && (
+                                    <p className="px-3.5 py-2.5" style={{ fontSize: 15, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{msg.content}</p>
+                                  )}
+                                  {msg.imageUrl && (
+                                    <a href={msg.imageUrl} target="_blank" rel="noopener noreferrer" className="block">
+                                      <img src={msg.imageUrl} alt={`Image from ${own ? 'you' : msg.userName}`} loading="lazy" className="block max-h-72 w-full max-w-[320px] object-cover" />
+                                    </a>
+                                  )}
+                                  {msg.audioUrl && <VoiceNote url={msg.audioUrl} seconds={msg.audioDuration} own={own} />}
+                                </div>
+                                {isStaff && (
+                                  <div
+                                    className={`absolute top-1 flex gap-1 p-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${own ? 'right-full mr-2' : 'left-full ml-2'}`}
+                                    style={{ borderRadius: 'var(--radius-md)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-md)' }}
+                                  >
+                                    <IconButton
+                                      icon={Pin}
+                                      label={msg.isPinned ? 'Unpin message' : 'Pin message'}
+                                      style={{ width: 30, height: 30, color: msg.isPinned ? 'var(--color-accent)' : undefined }}
+                                      onClick={() => convex.mutation(api.community.pinMessage, { messageId: msg._id, isPinned: !msg.isPinned })}
+                                    />
+                                    <IconButton
+                                      icon={Trash2}
+                                      label="Delete message"
+                                      style={{ width: 30, height: 30 }}
+                                      onClick={() => convex.mutation(api.community.deleteMessage, { messageId: msg._id })}
+                                    />
                                   </div>
                                 )}
-
-                                {/* Bubble */}
-                                <div style={{
-                                  position: 'relative',
-                                  borderRadius: own ? '18px 4px 18px 18px' : '4px 18px 18px 18px',
-                                  background: own
-                                    ? 'linear-gradient(135deg, #6366f1, #7c3aed)'
-                                    : 'var(--color-bg-card)',
-                                  border: own ? 'none' : '1px solid var(--color-border)',
-                                  boxShadow: own ? '0 4px 20px rgba(99,102,241,0.25)' : '0 2px 8px rgba(0,0,0,0.08)',
-                                  outline: msg.isPinned ? '2px solid rgba(99,102,241,0.4)' : 'none',
-                                  outlineOffset: 2, overflow: 'hidden',
-                                }}>
-                                  {/* Text content */}
-                                  {msg.content && (
-                                    <p style={{
-                                      fontSize: 14, lineHeight: 1.55,
-                                      padding: msg.imageUrl || msg.audioUrl ? '12px 14px 8px' : '11px 14px',
-                                      color: own ? '#fff' : 'var(--color-text-primary)',
-                                      wordBreak: 'break-word',
-                                    }}>{msg.content}</p>
-                                  )}
-
-                                  {/* Image */}
-                                  {msg.imageUrl && (
-                                    <img src={msg.imageUrl} alt="attachment" style={{
-                                      display: 'block', maxWidth: 280, maxHeight: 220, objectFit: 'cover',
-                                      borderRadius: msg.content ? '0 0 16px 16px' : 'inherit',
-                                    }} />
-                                  )}
-
-                                  {/* Audio */}
-                                  {msg.audioUrl && (
-                                    <AudioMsg url={msg.audioUrl} duration={msg.audioDuration} own={own} />
-                                  )}
-
-                                  {/* Time (clustered, no name shown) */}
-                                  {clustered && (
-                                    <span style={{
-                                      position: 'absolute', bottom: 6, [own ? 'left' : 'right']: 10,
-                                      fontSize: 9, color: own ? 'rgba(255,255,255,0.45)' : 'var(--color-text-muted)',
-                                      opacity: 0, transition: 'opacity 0.15s',
-                                    }} className="group-hover:opacity-100">
-                                      {fmt(msg._creationTime)}
-                                    </span>
-                                  )}
-
-                                  {/* Admin actions */}
-                                  {isAdmin && (
-                                    <div className="opacity-0 group-hover:opacity-100" style={{
-                                      position: 'absolute', top: 6, [own ? 'right' : 'left']: 'calc(100% + 6px)',
-                                      display: 'flex', gap: 3, padding: '4px',
-                                      background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)',
-                                      borderRadius: 10, boxShadow: '0 4px 16px rgba(0,0,0,0.25)', zIndex: 10,
-                                      transition: 'opacity 0.15s',
-                                    }}>
-                                      <button onClick={() => convex.mutation(api.community.pinMessage, { messageId: msg._id, isPinned: !msg.isPinned })} style={{
-                                        padding: '5px', borderRadius: 7,
-                                        background: msg.isPinned ? 'rgba(99,102,241,0.15)' : 'none',
-                                        border: 'none', cursor: 'pointer',
-                                        color: msg.isPinned ? '#818cf8' : 'var(--color-text-muted)',
-                                      }}>
-                                        <Pin style={{ width: 12, height: 12 }} />
-                                      </button>
-                                      <button onClick={() => convex.mutation(api.community.deleteMessage, { messageId: msg._id })} style={{
-                                        padding: '5px', borderRadius: 7, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-muted)',
-                                      }}
-                                        onMouseEnter={e => (e.currentTarget.style.color = '#f87171')}
-                                        onMouseLeave={e => (e.currentTarget.style.color = 'var(--color-text-muted)')}
-                                      >
-                                        <Trash2 style={{ width: 12, height: 12 }} />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={chatEnd} />
-                </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))
               )}
+              <div ref={endRef} />
             </div>
 
-            {/* ── Input area ─────────────────────────────────────── */}
-            <div style={{ flexShrink: 0, background: 'var(--color-bg-card)', borderTop: '1px solid var(--color-border)', padding: '12px 16px' }}>
-              <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImg} />
+            <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5" style={{ background: 'var(--color-bg-primary)' }}>
+              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={pickImage} />
 
-              {/* Image preview */}
-              {imgPrev && (
-                <div style={{ marginBottom: 10 }}>
-                  <div style={{ position: 'relative', display: 'inline-block' }}>
-                    <img src={imgPrev} style={{ height: 72, width: 'auto', borderRadius: 10, objectFit: 'cover', border: '2px solid rgba(99,102,241,0.35)', display: 'block' }} alt="preview" />
-                    <button onClick={clearImg} style={{ position: 'absolute', top: -7, right: -7, width: 20, height: 20, borderRadius: '50%', background: '#dc2626', border: 'none', cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <X style={{ width: 11, height: 11 }} />
+              {imgPreview && (
+                <div className="mb-2 inline-block">
+                  <div className="relative">
+                    <img src={imgPreview} alt="Image to send" className="h-20 w-auto object-cover" style={{ borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)' }} />
+                    <button type="button" onClick={clearImage} aria-label="Remove image" className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full" style={{ background: 'var(--color-text-primary)', color: 'var(--color-bg-primary)' }}>
+                      <X size={13} />
                     </button>
-                    {upImg && <div style={{ position: 'absolute', inset: 0, borderRadius: 10, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Loader2 style={{ width: 18, height: 18, color: '#fff', animation: 'spin 1s linear infinite' }} />
-                    </div>}
+                    {uploadingImg && <span className="absolute inset-0 flex items-center justify-center" style={{ borderRadius: 'var(--radius-md)', background: 'rgba(0,0,0,0.45)' }}><Spinner label="Uploading image" /></span>}
                   </div>
                 </div>
               )}
 
-              {/* Audio preview */}
-              {audioPrev && !recording && (
-                <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ flex: 1, background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.2)', borderRadius: 14, overflow: 'hidden' }}>
-                    <AudioMsg url={audioPrev} duration={recSecs} own={false} />
+              {audioPreview && !recording && (
+                <div className="mb-2 flex items-center gap-2">
+                  <div className="flex-1" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}>
+                    <VoiceNote url={audioPreview} seconds={recSecs} own={false} />
                   </div>
-                  <button onClick={cancelRec} style={{ width: 30, height: 30, borderRadius: 9, border: 'none', cursor: 'pointer', background: 'rgba(239,68,68,0.1)', color: '#f87171', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <X style={{ width: 13, height: 13 }} />
-                  </button>
+                  <IconButton icon={Trash2} label="Discard voice note" outline onClick={discardRecording} />
                 </div>
               )}
 
-              {/* Not a member */}
               {!currentUser ? (
-                <p style={{ textAlign: 'center', fontSize: 13, color: 'var(--color-text-muted)', padding: '8px 0' }}>Sign in to participate</p>
+                <p className="py-2 text-center t-small t-muted">Log in to take part in the chats.</p>
               ) : !isMember ? (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderRadius: 12, background: 'rgba(99,102,241,0.05)', border: '1px solid rgba(99,102,241,0.15)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Lock style={{ width: 14, height: 14, color: '#818cf8' }} />
-                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>Join <strong>{activeRoom.name}</strong> to chat</span>
-                  </div>
-                  <button onClick={() => joinRoom(activeRoom)} disabled={joiningId === String(activeRoom._id)} style={{
-                    display: 'flex', alignItems: 'center', gap: 6, padding: '7px 16px', borderRadius: 10,
-                    background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', color: '#fff',
-                    fontSize: 12, fontWeight: 700, border: 'none', cursor: 'pointer',
-                    boxShadow: '0 4px 14px rgba(99,102,241,0.3)',
-                  }}>
-                    {joiningId === String(activeRoom._id) ? <Loader2 style={{ width: 13, height: 13, animation: 'spin 1s linear infinite' }} /> : <LogIn style={{ width: 13, height: 13 }} />}
-                    Join Room
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}>
+                  <span className="inline-flex items-center gap-2 t-small"><Lock size={16} aria-hidden style={{ color: 'var(--color-accent)' }} /> Join {activeRoom.name} to send messages</span>
+                  <Button size="sm" icon={LogIn} loading={joiningId === String(activeRoom._id)} onClick={() => joinRoom(activeRoom)}>Join room</Button>
                 </div>
               ) : recording ? (
-                /* Recording UI */
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 14, background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.2)' }}>
-                  <div style={{ width: 9, height: 9, borderRadius: '50%', background: '#ef4444', animation: 'pulse 1s ease-in-out infinite', flexShrink: 0 }} />
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444' }}>Recording</span>
-                  <span style={{ fontSize: 13, color: 'var(--color-text-muted)', fontVariantNumeric: 'tabular-nums' }}>{fmtDur(recSecs)}</span>
-                  <div style={{ flex: 1 }} />
-                  <button onClick={cancelRec} style={{ padding: '6px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'rgba(239,68,68,0.1)', color: '#ef4444', fontSize: 12, fontWeight: 600 }}>Cancel</button>
-                  <button onClick={stopRec} style={{ padding: '8px', borderRadius: 9, border: 'none', cursor: 'pointer', background: '#ef4444', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Square style={{ width: 13, height: 13 }} />
-                  </button>
+                <div className="flex items-center gap-3 px-4 py-2.5" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-danger-soft)', border: '1px solid var(--color-border)' }}>
+                  <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full" style={{ background: 'var(--color-danger)' }} aria-hidden />
+                  <span className="t-small" style={{ fontWeight: 600, color: 'var(--color-danger)' }}>Recording</span>
+                  <span className="num t-small t-secondary">{duration(recSecs)}</span>
+                  <span className="flex-1" />
+                  <Button size="sm" variant="ghost" onClick={discardRecording}>Cancel</Button>
+                  <Button size="sm" variant="danger" icon={Square} onClick={stopRecording}>Stop</Button>
                 </div>
               ) : (
-                /* Normal input */
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: 6,
-                  background: 'var(--color-bg-deep)',
-                  border: '1.5px solid var(--color-border)',
-                  borderRadius: 16, padding: '5px 6px 5px 12px',
-                  transition: 'border-color 0.15s',
-                }}
-                  onFocusCapture={e => (e.currentTarget.style.borderColor = 'rgba(99,102,241,0.5)')}
-                  onBlurCapture={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-                >
-                  {/* Image */}
-                  <button onClick={() => fileRef.current?.click()} disabled={!!audioBlob} title="Attach image" style={{
-                    padding: '7px', borderRadius: 9, background: imgFile ? 'rgba(99,102,241,0.12)' : 'none',
-                    border: 'none', cursor: 'pointer', color: imgFile ? '#818cf8' : 'var(--color-text-muted)', flexShrink: 0,
-                    transition: 'all 0.15s',
-                  }}
-                    onMouseEnter={e => { if (!imgFile) (e.currentTarget as HTMLElement).style.color = '#818cf8'; }}
-                    onMouseLeave={e => { if (!imgFile) (e.currentTarget as HTMLElement).style.color = 'var(--color-text-muted)'; }}
-                  >
-                    <ImagePlus style={{ width: 16, height: 16 }} />
-                  </button>
-
-                  {/* Text */}
-                  <input type="text" value={input} onChange={e => setInput(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-                    placeholder={audioBlob ? 'Add a caption… (optional)' : `Message #${activeRoom.name}…`}
+                <form onSubmit={send} className="flex items-center gap-1.5 py-1.5 pl-1.5 pr-1.5" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border-strong)' }}>
+                  <IconButton icon={ImagePlus} label="Attach an image" onClick={() => fileRef.current?.click()} disabled={!!audioBlob || sending} />
+                  <label htmlFor="chat-input" className="visually-hidden">Message {activeRoom.name}</label>
+                  <input
+                    id="chat-input"
+                    type="text"
+                    value={input}
+                    onChange={e => setInput(e.target.value)}
+                    placeholder={audioBlob ? 'Add a caption (optional)' : `Message ${activeRoom.name}`}
                     disabled={sending}
-                    style={{
-                      flex: 1, background: 'none', border: 'none', outline: 'none',
-                      color: 'var(--color-text-primary)', fontSize: 14, padding: '7px 4px',
-                      fontFamily: 'inherit', opacity: sending ? 0.5 : 1,
-                    }}
+                    autoComplete="off"
+                    className="min-w-0 flex-1 bg-transparent px-1.5 py-2 outline-none"
+                    style={{ fontSize: 15, color: 'var(--color-text-primary)' }}
                   />
-
-                  {/* Mic */}
-                  {!audioBlob && (
-                    <button onClick={startRec} disabled={!!imgFile || sending} title="Record voice note" style={{
-                      padding: '7px', borderRadius: 9, border: 'none', cursor: 'pointer', flexShrink: 0,
-                      background: 'none', color: 'var(--color-text-muted)', transition: 'all 0.15s',
-                    }}
-                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = '#ef4444'; (e.currentTarget as HTMLElement).style.background = 'rgba(239,68,68,0.08)'; }}
-                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--color-text-muted)'; (e.currentTarget as HTMLElement).style.background = 'none'; }}
-                    >
-                      <Mic style={{ width: 16, height: 16 }} />
-                    </button>
-                  )}
-
-                  {/* Send */}
-                  <button onClick={handleSend} disabled={!canSend} style={{
-                    width: 36, height: 36, borderRadius: 11, border: 'none', cursor: canSend ? 'pointer' : 'default', flexShrink: 0,
-                    background: canSend ? 'linear-gradient(135deg, #6366f1, #7c3aed)' : 'var(--color-bg-card)',
-                    color: canSend ? '#fff' : 'var(--color-text-muted)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    boxShadow: canSend ? '0 4px 14px rgba(99,102,241,0.35)' : 'none',
-                    transition: 'all 0.15s',
-                  }}>
-                    {upImg || upAudio
-                      ? <Loader2 style={{ width: 15, height: 15, animation: 'spin 1s linear infinite' }} />
-                      : <Send style={{ width: 15, height: 15 }} />}
-                  </button>
-                </div>
+                  {!audioBlob && <IconButton icon={Mic} label="Record a voice note" onClick={startRecording} disabled={!!imgFile || sending} />}
+                  <Button type="submit" size="sm" disabled={!canSend} loading={uploadingImg || uploadingAudio} aria-label="Send message" className="!px-3">
+                    {!(uploadingImg || uploadingAudio) && <Send size={16} aria-hidden />}
+                  </Button>
+                </form>
               )}
             </div>
           </>
         )}
-      </div>
+      </section>
 
-      {/* ── Create Room Modal ──────────────────────────────────────── */}
-      {showCreate && currentUser && (
-        <div
-          style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)' }}
-          onClick={e => { if (e.target === e.currentTarget) setShowCreate(false); }}
-        >
-          <div style={{
-            width: '100%', maxWidth: 440,
-            background: 'var(--color-bg-card)', border: '1px solid var(--color-border)',
-            borderRadius: 22, padding: 28, boxShadow: '0 40px 80px rgba(0,0,0,0.4)',
-          }}>
-            {/* Modal header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 12, background: `linear-gradient(135deg, ${newColor}cc, ${newColor}88)`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: 18 }}>
-                  {newName ? newName[0].toUpperCase() : '#'}
-                </div>
-                <h2 style={{ fontSize: 16, fontWeight: 800, color: 'var(--color-text-primary)', letterSpacing: '-0.02em' }}>Create Room</h2>
-              </div>
-              <button onClick={() => setShowCreate(false)} style={{ width: 30, height: 30, borderRadius: 9, background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)', cursor: 'pointer', color: 'var(--color-text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <X style={{ width: 13, height: 13 }} />
-              </button>
+      <Dialog
+        open={showCreate && !!currentUser}
+        onClose={() => setShowCreate(false)}
+        title="Create a room"
+        description="Rooms are public. Anyone on FINODIV can find and join them."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setShowCreate(false)}>Cancel</Button>
+            <Button type="submit" form="create-room" loading={creating} disabled={!newName.trim()}>Create room</Button>
+          </>
+        }
+      >
+        <form id="create-room" onSubmit={createRoom} className="flex flex-col gap-5">
+          <Field label="Room name" htmlFor="room-name">
+            <Input id="room-name" value={newName} onChange={e => setNewName(e.target.value)} placeholder="Solidity study group" maxLength={60} />
+          </Field>
+          <Field label="What is it about?" htmlFor="room-desc" optional>
+            <Textarea id="room-desc" rows={2} value={newDesc} onChange={e => setNewDesc(e.target.value)} style={{ minHeight: 80 }} />
+          </Field>
+          <fieldset>
+            <legend className="ui-label">Colour</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              {ROOM_COLORS.map(color => (
+                <label key={color} className="cursor-pointer">
+                  <input type="radio" name="room-color" value={color} checked={newColor === color} onChange={() => setNewColor(color)} className="peer visually-hidden" />
+                  <span
+                    aria-hidden
+                    className="block h-8 w-8 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4"
+                    style={{ borderRadius: 10, background: color, outlineColor: 'var(--color-accent)', boxShadow: newColor === color ? '0 0 0 2px var(--color-bg-card), 0 0 0 4px var(--color-text-primary)' : 'none' }}
+                  />
+                  <span className="visually-hidden">{color}</span>
+                </label>
+              ))}
+              <span className="ml-3 inline-flex items-center gap-2 t-small t-muted">
+                <RoomTile room={{ name: newName || '#', iconColor: newColor }} size={32} /> Preview
+              </span>
             </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--color-text-muted)', display: 'block', marginBottom: 7 }}>Room Name *</label>
-                <input type="text" value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. DeFi Signals"
-                  style={{ width: '100%', padding: '11px 14px', borderRadius: 11, background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', fontSize: 14, outline: 'none', fontFamily: 'inherit', boxSizing: 'border-box' }}
-                  onFocus={e => (e.currentTarget.style.borderColor = 'rgba(99,102,241,0.5)')}
-                  onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--color-text-muted)', display: 'block', marginBottom: 7 }}>Description</label>
-                <textarea rows={2} value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="What's this room about?"
-                  style={{ width: '100%', padding: '11px 14px', borderRadius: 11, background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)', fontSize: 13, outline: 'none', resize: 'none', fontFamily: 'inherit', boxSizing: 'border-box' }}
-                  onFocus={e => (e.currentTarget.style.borderColor = 'rgba(99,102,241,0.5)')}
-                  onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--color-text-muted)', display: 'block', marginBottom: 10 }}>Room Color</label>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {COLORS.map(c => (
-                    <button key={c} onClick={() => setNewColor(c)} style={{
-                      width: 30, height: 30, borderRadius: 9, background: c, cursor: 'pointer',
-                      border: newColor === c ? '3px solid var(--color-text-primary)' : '3px solid transparent',
-                      transform: newColor === c ? 'scale(1.2)' : 'none',
-                      transition: 'all 0.15s', boxShadow: newColor === c ? `0 0 10px ${c}60` : 'none',
-                    }} />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <button onClick={handleCreate} disabled={!newName.trim() || creating} style={{
-              width: '100%', marginTop: 22, padding: '13px', borderRadius: 12,
-              background: newName.trim() ? 'linear-gradient(135deg, #6366f1, #7c3aed)' : 'var(--color-bg-deep)',
-              color: newName.trim() ? '#fff' : 'var(--color-text-muted)',
-              fontWeight: 800, fontSize: 14, border: 'none', cursor: newName.trim() ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-              boxShadow: newName.trim() ? '0 4px 20px rgba(99,102,241,0.35)' : 'none',
-              transition: 'all 0.15s',
-            }}>
-              {creating ? <><Loader2 style={{ width: 15, height: 15, animation: 'spin 1s linear infinite' }} /> Creating…</> : <><Plus style={{ width: 15, height: 15 }} /> Create Room</>}
-            </button>
-          </div>
-        </div>
-      )}
+          </fieldset>
+        </form>
+      </Dialog>
     </div>
   );
 };

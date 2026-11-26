@@ -1,30 +1,39 @@
-import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import HeroSection     from '../components/ui/HeroSection';
-import FeaturedCourses from '../components/ui/FeaturedCourses';
-import ServicesSection     from '../components/ui/ServicesSection';
-import Web3AcademySection  from '../components/ui/Web3AcademySection';
-import WhyFinodiv      from '../components/ui/WhyFinodiv';
-import LandingFooter   from '../components/ui/LandingFooter';
+import React, { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import Hero, { TrustStrip } from '../components/marketing/Hero';
+import GoalPicker from '../components/marketing/GoalPicker';
+import ProductTour from '../components/marketing/ProductTour';
+import Highlights from '../components/marketing/Highlights';
+import AppShowcase from '../components/marketing/AppShowcase';
+import { AudienceSection, ClosingCTA, FAQSection } from '../components/marketing/Sections';
+import { scrollToSection } from '../lib/site';
 
 const LandingPage: React.FC = () => {
+  const location = useLocation();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    const target = (location.state as { scrollTo?: string } | null)?.scrollTo;
+    if (!target) return;
+    const t = window.setTimeout(() => {
+      scrollToSection(target);
+      navigate('.', { replace: true, state: null });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [location.state, navigate]);
+
   return (
-    <div className="custom-scrollbar" style={{ backgroundColor: 'var(--color-bg-primary)' }}>
-      <HeroSection
-        onStartLearning={() => navigate('/login')}
-        onExploreCourses={() => navigate('/courses')}
-      />
-      <FeaturedCourses
-        onCourseClick={id => navigate(`/courses/${id}`)}
-        onViewAll={() => navigate('/courses')}
-      />
-      <ServicesSection />
-      <Web3AcademySection />
-      <WhyFinodiv />
-      <LandingFooter />
-    </div>
+    <>
+      <Hero />
+      <TrustStrip />
+      <GoalPicker />
+      <ProductTour />
+      <Highlights />
+      <AppShowcase />
+      <AudienceSection />
+      <FAQSection />
+      <ClosingCTA />
+    </>
   );
 };
 

@@ -1,148 +1,118 @@
-﻿
-import React, { useState } from 'react';
-// Add Lock to the lucide-react imports
-import { Upload, CheckCircle2, File, Info, Building2, Globe, MapPin, X, Lock } from 'lucide-react';
+﻿import React, { useState } from 'react';
+import { Building2, CheckCircle2, FileText, Mail, ShieldCheck } from 'lucide-react';
+import { Button, Card, Field, Input, Notice, PageHeader, Select } from '../components/ds';
+import { SUPPORT_EMAIL } from '../lib/site';
+
+const EMPTY = { name: '', registration: '', website: '', type: '', city: '', country: 'Nigeria', contact: '' };
 
 const CompanyVerification: React.FC = () => {
-  const [step, setStep] = useState(1);
-  const [uploadedFiles, setUploadedFiles] = useState([
-    { name: 'certificate_of_incorporation.pdf', status: 'uploaded' },
-    { name: 'director_id.jpg', status: 'uploading', progress: 65 }
-  ]);
+  const [form, setForm] = useState(EMPTY);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [agreed, setAgreed] = useState(false);
+  const [sent, setSent] = useState(false);
+
+  const set = (key: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: Record<string, string> = {};
+    if (!form.name.trim()) next.name = 'Enter your company’s registered name.';
+    if (!form.registration.trim()) next.registration = 'Enter your registration (RC) number.';
+    if (!form.type) next.type = 'Choose the type of company.';
+    if (!form.contact.trim()) next.contact = 'Enter the name of the person we should contact.';
+    if (!agreed) next.agreed = 'Confirm the details are accurate to continue.';
+    setErrors(next);
+    if (Object.keys(next).length) return;
+
+    const body = [
+      `Company name: ${form.name}`,
+      `Registration number: ${form.registration}`,
+      `Company type: ${form.type}`,
+      `Website: ${form.website || 'None'}`,
+      `City: ${form.city || 'Not given'}`,
+      `Country: ${form.country}`,
+      `Contact person: ${form.contact}`,
+      '',
+      'Documents attached: certificate of incorporation, and ID for the contact person.',
+    ].join('\n');
+    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Company verification: ${form.name}`)}&body=${encodeURIComponent(body)}`;
+    setSent(true);
+  };
 
   return (
-    <div className="max-w-7xl mx-auto p-8 lg:p-12 pb-32">
-       <div className="flex items-center justify-between mb-12">
-          <div>
-            <h1 className="text-5xl font-black mb-4 tracking-tight leading-tight">Company Verification</h1>
-            <p className="text-gray-500 text-lg">Securely verify your company to access the full platform and hire top Web3 talent.</p>
-          </div>
-          <button className="text-sm font-bold text-gray-500 hover:text-white transition-colors">Support</button>
-       </div>
+    <div className="ui-page">
+      <PageHeader title="Verify your company" description="Send us your company details so we can confirm who you are before you hire on FINODIV." />
 
-       {/* Stepper */}
-       <div className="mb-12">
-          <div className="flex items-center justify-between text-xs font-black uppercase tracking-[0.2em] text-gray-500 mb-4">
-             <span>Step {step} of 3: Company Details & Documents</span>
-             <span>33% Complete</span>
-          </div>
-          <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
-             <div className="h-full bg-blue-500 w-1/3 rounded-full shadow-[0_0_15px_rgba(59,130,246,0.5)]"></div>
-          </div>
-       </div>
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)] lg:gap-12">
+        <Card className="p-6 sm:p-8">
+          {sent && (
+            <Notice tone="success" className="mb-6" title="Your email is ready to send">
+              Attach your certificate of incorporation and the contact person’s ID, then send it. We reply within two working days.
+            </Notice>
+          )}
+          <form onSubmit={submit} noValidate className="grid gap-5 sm:grid-cols-2">
+            <Field label="Registered company name" htmlFor="co-name" error={errors.name} className="sm:col-span-2">
+              <Input id="co-name" icon={Building2} value={form.name} onChange={set('name')} autoComplete="organization" aria-invalid={!!errors.name || undefined} />
+            </Field>
+            <Field label="Registration (RC) number" htmlFor="co-rc" error={errors.registration}>
+              <Input id="co-rc" value={form.registration} onChange={set('registration')} aria-invalid={!!errors.registration || undefined} />
+            </Field>
+            <Field label="Company type" htmlFor="co-type" error={errors.type}>
+              <Select id="co-type" value={form.type} onChange={set('type')} aria-invalid={!!errors.type || undefined}>
+                <option value="">Choose a type</option>
+                <option>Limited company</option>
+                <option>Business name</option>
+                <option>Non-profit</option>
+                <option>DAO or on-chain organisation</option>
+              </Select>
+            </Field>
+            <Field label="Website" htmlFor="co-web" optional className="sm:col-span-2">
+              <Input id="co-web" type="url" inputMode="url" value={form.website} onChange={set('website')} placeholder="https://" />
+            </Field>
+            <Field label="City" htmlFor="co-city" optional>
+              <Input id="co-city" value={form.city} onChange={set('city')} autoComplete="address-level2" />
+            </Field>
+            <Field label="Country" htmlFor="co-country">
+              <Input id="co-country" value={form.country} onChange={set('country')} autoComplete="country-name" />
+            </Field>
+            <Field label="Contact person" htmlFor="co-contact" error={errors.contact} className="sm:col-span-2">
+              <Input id="co-contact" value={form.contact} onChange={set('contact')} autoComplete="name" aria-invalid={!!errors.contact || undefined} />
+            </Field>
+            <div className="sm:col-span-2">
+              <label className="flex cursor-pointer items-start gap-3 t-small t-secondary">
+                <input type="checkbox" className="ui-check mt-0.5" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
+                I confirm these details are accurate and I am allowed to act for this company.
+              </label>
+              {errors.agreed && <p className="ui-error">{errors.agreed}</p>}
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="submit" icon={Mail}>Email details for review</Button>
+            </div>
+          </form>
+        </Card>
 
-       <div className="bg-white/5 border border-white/5 rounded-[48px] p-10 lg:p-16">
-          <section className="mb-16">
-             <h3 className="text-2xl font-black mb-10 flex items-center gap-4">
-                <Building2 className="w-7 h-7 text-blue-400" /> Company Information
-             </h3>
-             <div className="grid md:grid-cols-2 gap-10">
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Legal Company Name</label>
-                   <input type="text" placeholder="Enter your company's legal name" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Registration Number</label>
-                   <input type="text" placeholder="e.g., 12345678" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2 flex items-center gap-2">Company Website <Globe className="w-3 h-3" /></label>
-                   <input type="text" placeholder="https://example.com" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Company Type</label>
-                   <select className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500 appearance-none">
-                      <option>Select company type</option>
-                      <option>Corporation</option>
-                      <option>LLC</option>
-                      <option>DAO</option>
-                   </select>
-                </div>
-             </div>
-          </section>
-
-          <section className="mb-16">
-             <h3 className="text-2xl font-black mb-10 flex items-center gap-4">
-                <MapPin className="w-7 h-7 text-blue-400" /> Business Address
-             </h3>
-             <div className="grid md:grid-cols-3 gap-10">
-                <div className="md:col-span-3 space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Address Line</label>
-                   <input type="text" placeholder="123 Main Street" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">City</label>
-                   <input type="text" placeholder="Metropolis" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Postal Code</label>
-                   <input type="text" placeholder="10001" className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500" />
-                </div>
-                <div className="space-y-3">
-                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 px-2">Country</label>
-                   <select className="w-full bg-white/5 border border-white/10 rounded-2xl py-5 px-8 focus:outline-none focus:ring-1 focus:ring-purple-500 appearance-none">
-                      <option>Select country</option>
-                      <option>United States</option>
-                      <option>Singapore</option>
-                      <option>United Kingdom</option>
-                   </select>
-                </div>
-             </div>
-          </section>
-
-          <section className="mb-16">
-             <h3 className="text-2xl font-black mb-10">Document Upload</h3>
-             <div className="p-16 border-2 border-dashed border-white/10 rounded-[48px] bg-white/[0.01] flex flex-col items-center justify-center text-center group hover:border-blue-500/30 transition-all mb-10">
-                <div className="w-16 h-16 rounded-2xl bg-blue-500/10 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                   <Upload className="w-8 h-8 text-blue-400" />
-                </div>
-                <h4 className="text-xl font-bold mb-2">Drag & Drop files or <span className="text-blue-400 cursor-pointer">Browse</span></h4>
-                <p className="text-xs text-gray-500 font-bold uppercase tracking-widest">Supports: PDF, JPG, PNG. Max size: 5MB</p>
-             </div>
-
-             <div className="space-y-4">
-                {uploadedFiles.map((file, i) => (
-                   <div key={i} className="flex items-center justify-between p-5 bg-white/5 rounded-3xl border border-white/10 group">
-                      <div className="flex items-center gap-4 flex-1">
-                         <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center text-gray-500"><File className="w-6 h-6" /></div>
-                         <div className="flex-1">
-                            <h5 className="text-sm font-bold mb-1 truncate">{file.name}</h5>
-                            {file.status === 'uploading' && (
-                               <div className="h-1 w-full max-w-[200px] bg-white/5 rounded-full overflow-hidden mt-2">
-                                  <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${file.progress}%` }}></div>
-                               </div>
-                            )}
-                         </div>
-                      </div>
-                      <div className="flex items-center gap-4">
-                         {file.status === 'uploaded' && <span className="text-[10px] font-black uppercase tracking-widest text-green-400">Uploaded</span>}
-                         <button className="p-2 rounded-xl hover:bg-red-500/10 text-gray-600 hover:text-red-400 transition-all">
-                            {file.status === 'uploaded' ? <X className="w-4 h-4" /> : <X className="w-4 h-4" />}
-                         </button>
-                      </div>
-                   </div>
-                ))}
-             </div>
-          </section>
-
-          <div className="flex flex-col items-center gap-10">
-             <label className="flex items-center gap-4 cursor-pointer group">
-                <input type="checkbox" className="hidden" />
-                <div className="w-6 h-6 rounded-lg border-2 border-white/10 flex items-center justify-center group-hover:border-blue-500/50 transition-all">
-                   <div className="w-3 h-3 bg-blue-500 rounded-sm opacity-0 group-hover:opacity-20 transition-opacity"></div>
-                </div>
-                <span className="text-sm text-gray-500">I confirm that the information provided is accurate and I agree to FINODIV's <span className="text-blue-400 font-bold">Terms of Service</span> and <span className="text-blue-400 font-bold">Privacy Policy</span>.</span>
-             </label>
-
-             <button className="w-full max-w-lg py-6 rounded-3xl bg-[var(--color-accent)] hover:bg-purple-600 transition-all font-black text-xl shadow-2xl shadow-blue-500/20">
-                Submit for Verification
-             </button>
-             
-             <div className="flex items-center gap-2 text-gray-600 font-bold text-[10px] uppercase tracking-widest">
-                <Lock className="w-3 h-3" /> Your information is encrypted and securely stored.
-             </div>
-          </div>
-       </div>
+        <aside className="flex flex-col gap-4">
+          <Card className="p-6">
+            <p style={{ fontWeight: 600 }}>What happens next</p>
+            <ol className="mt-4 flex flex-col gap-4">
+              {[
+                { icon: Mail, text: 'Your email app opens with your details filled in.' },
+                { icon: FileText, text: 'Attach your certificate of incorporation and an ID for the contact person.' },
+                { icon: ShieldCheck, text: 'We check the documents and reply within two working days.' },
+              ].map(({ icon: Icon, text }) => (
+                <li key={text} className="flex gap-3 t-small t-secondary">
+                  <Icon size={18} aria-hidden style={{ color: 'var(--color-accent)', flexShrink: 0, marginTop: 1 }} />
+                  {text}
+                </li>
+              ))}
+            </ol>
+          </Card>
+          <p className="flex items-start gap-2 t-caption">
+            <CheckCircle2 size={14} aria-hidden style={{ marginTop: 2, flexShrink: 0 }} />
+            You can post roles while verification is in progress.
+          </p>
+        </aside>
+      </div>
     </div>
   );
 };

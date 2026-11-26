@@ -1,4 +1,4 @@
-﻿import React, { useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, useInView } from 'framer-motion';
 import {
   Globe, Layers, FileCode2, Coins, Zap, PenTool, ArrowRight,
@@ -122,7 +122,7 @@ const ServicesSection: React.FC = () => {
     <section
       ref={ref}
       style={{
-        background: 'linear-gradient(180deg, #060b16 0%, #07101e 50%, #060b16 100%)',
+        background: 'linear-gradient(180deg, #09081a 0%, #0e0c22 50%, #09081a 100%)',
         padding: 'clamp(64px, 8vw, 96px) 0',
         borderTop: '1px solid rgba(255,255,255,0.05)',
         overflow: 'hidden',

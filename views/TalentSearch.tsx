@@ -1,152 +1,94 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../services/backend';
-import { Talent } from '../types';
-import { Search, Filter, ChevronDown, Award, ShieldCheck, XCircle, Loader2, MessageSquare } from 'lucide-react';
+import { Plus, Search, Users } from 'lucide-react';
+import { convex } from '../services/convex';
+import { api as convexApi } from '../convex/_generated/api';
+import { Avatar, Badge, ButtonLink, Card, EmptyState, Input, PageHeader, Select, Skeleton } from '../components/ds';
+import { levelFromXp, plural } from '../lib/format';
+
+interface Learner { userId: string; name: string; bio?: string; xp: number; badge?: string; avatarUrl?: string }
 
 const TalentSearch: React.FC = () => {
-  const [talents, setTalents] = useState<Talent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [learners, setLearners] = useState<Learner[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [minLevel, setMinLevel] = useState(0);
 
   useEffect(() => {
-    api.getTalents().then(data => { setTalents(data); setLoading(false); });
+    convex.query(convexApi.profiles.getLeaderboard, { limit: 100 })
+      .then(rows => setLearners(rows.filter(r => r.role === 'LEARNER' && r.status === 'active').map(r => ({
+        userId: r.userId, name: r.name, bio: r.bio, xp: r.xp, badge: r.badge, avatarUrl: r.avatarUrl,
+      }))))
+      .catch(() => setLearners([]));
   }, []);
 
-  const filteredTalents = useMemo(() =>
-    talents.filter(t =>
-      t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.skills.some(s => s.toLowerCase().includes(searchQuery.toLowerCase()))
-    ), [searchQuery, talents]);
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (learners ?? []).filter(l =>
+      levelFromXp(l.xp).level >= minLevel &&
+      (!q || l.name.toLowerCase().includes(q) || (l.bio ?? '').toLowerCase().includes(q) || (l.badge ?? '').toLowerCase().includes(q)),
+    );
+  }, [learners, query, minLevel]);
 
   return (
-    <div style={{ padding: '40px clamp(16px,4vw,40px) 120px', maxWidth: 1280, margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 20, marginBottom: 48 }}>
+    <div className="ui-page">
+      <PageHeader
+        title="Find talent"
+        description="Learners ranked by the XP they have earned on FINODIV. Open a profile to see their courses and certificates."
+        actions={<ButtonLink to="/jobs" state={{ post: true }} icon={Plus}>Post a role</ButtonLink>}
+      />
+
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="flex-1">
+          <label htmlFor="talent-search" className="visually-hidden">Search learners</label>
+          <Input id="talent-search" icon={Search} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search by name or what they do" />
+        </div>
         <div>
-          <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.25em', color: 'var(--color-accent)', display: 'block', marginBottom: 8 }}>
-            Employer Portal
-          </span>
-          <h1 style={{ fontSize: 'clamp(1.8rem,4vw,2.6rem)', fontWeight: 900, letterSpacing: '-0.02em', color: 'var(--color-text-primary)', marginBottom: 8 }}>
-            Find Your Next{' '}
-            <span style={{ background: 'linear-gradient(135deg,#7C3AED,#3B82F6)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>
-              Hire
-            </span>
-          </h1>
-          <p style={{ fontSize: 15, color: 'var(--color-text-muted)' }}>Direct access to the top 1% of Web3 professionals.</p>
-        </div>
-        <button
-          style={{ padding: '13px 26px', borderRadius: 14, background: 'var(--color-accent)', color: '#fff', fontWeight: 800, fontSize: 14, border: 'none', cursor: 'pointer', boxShadow: '0 8px 24px rgba(139,92,246,0.25)', transition: 'all 0.2s' }}
-          onMouseEnter={e => ((e.currentTarget as HTMLElement).style.background = 'var(--color-accent-hover)')}
-          onMouseLeave={e => ((e.currentTarget as HTMLElement).style.background = 'var(--color-accent)')}
-        >
-          Post a Job
-        </button>
-      </div>
-
-      {/* Search + filter row */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, marginBottom: 48 }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: 260, maxWidth: 560 }}>
-          <Search style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', width: 16, height: 16, color: 'var(--color-text-muted)' }} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search talent, skills, titles…"
-            style={{
-              width: '100%', padding: '13px 16px 13px 44px', borderRadius: 14,
-              background: 'var(--color-bg-card)', border: '1px solid var(--color-border)',
-              color: 'var(--color-text-primary)', fontSize: 14, outline: 'none', fontFamily: 'inherit',
-            }}
-            onFocus={e => (e.currentTarget.style.borderColor = 'rgba(139,92,246,0.5)')}
-            onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-          />
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          {['Skill', 'Experience'].map(f => (
-            <button key={f} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderRadius: 12, background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', color: 'var(--color-text-muted)', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s' }}
-              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'rgba(139,92,246,0.4)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-primary)'; }}
-              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-border)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-muted)'; }}
-            >
-              <Filter style={{ width: 14, height: 14 }} /> {f} <ChevronDown style={{ width: 14, height: 14 }} />
-            </button>
-          ))}
+          <label htmlFor="talent-level" className="visually-hidden">Minimum level</label>
+          <Select id="talent-level" value={minLevel} onChange={e => setMinLevel(Number(e.target.value))} className="sm:w-48">
+            <option value={0}>Any level</option>
+            <option value={2}>Level 2 and up</option>
+            <option value={3}>Level 3 and up</option>
+            <option value={5}>Level 5 and up</option>
+          </Select>
         </div>
       </div>
 
-      {/* Results */}
-      {loading ? (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 0', gap: 16 }}>
-          <Loader2 style={{ width: 36, height: 36, color: 'var(--color-accent)', animation: 'spin 1s linear infinite' }} />
-          <p style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.18em', color: 'var(--color-text-muted)' }}>Searching global talent pool…</p>
-        </div>
-      ) : filteredTalents.length === 0 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 0', textAlign: 'center', gap: 16 }}>
-          <XCircle style={{ width: 48, height: 48, color: 'var(--color-text-muted)' }} />
-          <h3 style={{ fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary)' }}>No talent matched</h3>
-          <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>Try a different name, skill, or title.</p>
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 24 }}>
-          {filteredTalents.map(talent => (
-            <div
-              key={talent.id}
-              style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', borderRadius: 28, padding: 32, display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}
-              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'rgba(139,92,246,0.35)'; (e.currentTarget as HTMLElement).style.transform = 'translateY(-3px)'; }}
-              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-border)'; (e.currentTarget as HTMLElement).style.transform = 'translateY(0)'; }}
-            >
-              {/* Glow */}
-              <div style={{ position: 'absolute', top: 0, right: 0, width: 150, height: 150, background: 'radial-gradient(circle, rgba(139,92,246,0.07) 0%, transparent 70%)', transform: 'translate(30%, -30%)', pointerEvents: 'none' }} />
+      <p className="mt-6 t-small t-muted" aria-live="polite">{learners === null ? 'Loading learners' : plural(results.length, 'learner')}</p>
 
-              {/* Avatar */}
-              <div style={{ position: 'relative', width: 88, height: 88, borderRadius: 24, overflow: 'hidden', border: '2px solid var(--color-border)', marginBottom: 20, flexShrink: 0 }}>
-                <img src={talent.avatar} alt={talent.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                {talent.verified && (
-                  <div style={{ position: 'absolute', bottom: 4, right: 4, width: 22, height: 22, borderRadius: 8, background: 'var(--color-accent)', border: '2px solid var(--color-bg-card)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <ShieldCheck style={{ width: 11, height: 11, color: '#fff' }} />
-                  </div>
-                )}
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {learners === null && Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-44" style={{ borderRadius: 'var(--radius-lg)' }} />)}
+        {results.map((l, i) => {
+          const { level } = levelFromXp(l.xp);
+          return (
+            <Link key={l.userId} to={`/profile/${l.userId}`} className="ui-card ui-card--interactive flex flex-col p-5">
+              <div className="flex items-start gap-3">
+                <Avatar name={l.name} src={l.avatarUrl || null} size={48} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate" style={{ fontWeight: 600, fontSize: 16 }}>{l.name}</p>
+                  <p className="num t-caption">Level {level}, {l.xp.toLocaleString('en-GB')} XP</p>
+                </div>
+                {i < 3 && !query && minLevel === 0 && <Badge tone="accent">Top {i + 1}</Badge>}
               </div>
+              <p className="mt-4 t-small t-secondary line-clamp-3">{l.bio || 'No bio yet.'}</p>
+              {l.badge && <div className="mt-4"><Badge tone="success">{l.badge}</Badge></div>}
+              <span className="ui-link mt-auto pt-5 t-small">View profile</span>
+            </Link>
+          );
+        })}
+      </div>
 
-              <h3 style={{ fontSize: 17, fontWeight: 800, color: 'var(--color-text-primary)', marginBottom: 4, textAlign: 'center' }}>{talent.name}</h3>
-              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 16, textAlign: 'center' }}>{talent.title}</p>
-
-              {/* Verified badge */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 14px', borderRadius: 999, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.2)', color: '#34d399', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 24 }}>
-                <Award style={{ width: 13, height: 13 }} /> Verified Talent
-              </div>
-
-              {/* Skills */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginBottom: 24 }}>
-                {talent.skills.slice(0, 4).map(skill => (
-                  <span key={skill} style={{ padding: '4px 10px', borderRadius: 6, background: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.2)', color: 'var(--color-accent)', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                    {skill}
-                  </span>
-                ))}
-              </div>
-
-              {/* Actions */}
-              <div style={{ display: 'flex', gap: 10, width: '100%', marginTop: 'auto' }}>
-                <button style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '10px', borderRadius: 12, background: 'var(--color-bg-deep)', border: '1px solid var(--color-border)', color: 'var(--color-text-muted)', fontSize: 12, fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s' }}
-                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = 'rgba(139,92,246,0.3)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-primary)'; }}
-                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-border)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-muted)'; }}
-                >
-                  <MessageSquare style={{ width: 13, height: 13 }} /> Message
-                </button>
-                <Link
-                  to={`/profile/${talent.id}`}
-                  style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px', borderRadius: 12, background: 'var(--color-accent)', color: '#fff', fontSize: 12, fontWeight: 700, textDecoration: 'none', transition: 'background 0.15s' }}
-                  onMouseEnter={e => ((e.currentTarget as HTMLElement).style.background = 'var(--color-accent-hover)')}
-                  onMouseLeave={e => ((e.currentTarget as HTMLElement).style.background = 'var(--color-accent)')}
-                >
-                  View Profile
-                </Link>
-              </div>
-            </div>
-          ))}
-        </div>
+      {learners !== null && results.length === 0 && (
+        <EmptyState
+          icon={Users}
+          title={learners.length ? 'No learners match those filters' : 'No learner profiles yet'}
+          description={learners.length ? 'Try a broader search or a lower level.' : 'Learners appear here as they join FINODIV and earn XP.'}
+        />
       )}
+
+      <Card className="mt-10 flex flex-wrap items-center justify-between gap-4 p-5">
+        <p className="t-small t-secondary">Want learners to come to you? Post a role and they can apply with their profile.</p>
+        <ButtonLink to="/jobs" state={{ post: true }} size="sm" variant="secondary">Post a role</ButtonLink>
+      </Card>
     </div>
   );
 };

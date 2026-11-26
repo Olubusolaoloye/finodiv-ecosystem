@@ -6,7 +6,7 @@ const FEATURES = [
   {
     num: '01', Icon: Globe,
     heading: 'Built for African realities',
-    body: 'Courses priced in Naira, taught with local context — not recycled Western theory. We understand the unique challenges of building wealth in Nigeria and across Africa.',
+    body: 'Courses priced in Naira, taught with local context — not recycled Western theory. We understand the unique challenges of building a career in Nigeria and across Africa.',
     color: '#38bdf8', glow: 'rgba(56,189,248,0.2)',
   },
   {
@@ -18,7 +18,7 @@ const FEATURES = [
   {
     num: '03', Icon: TrendingUp,
     heading: 'Actionable, not academic',
-    body: 'You finish each module with something you can do today — a trade setup, a client pitch, a DeFi strategy. Education that immediately translates to income.',
+    body: 'You finish each module with something you can do today — a deployed project, a client pitch, a portfolio piece. Education that immediately translates to income.',
     color: '#34d399', glow: 'rgba(52,211,153,0.2)',
   },
   {
@@ -167,7 +167,7 @@ const WhyFinodiv: React.FC = () => {
   return (
     <section
       style={{
-        background: 'linear-gradient(180deg, #060b16 0%, #0a0f1e 100%)',
+        background: 'linear-gradient(180deg, #09081a 0%, #0e0c22 100%)',
         borderTop: '1px solid rgba(255,255,255,0.05)',
         padding: 'clamp(64px, 8vw, 96px) 0',
         position: 'relative', overflow: 'hidden',
@@ -225,7 +225,7 @@ const WhyFinodiv: React.FC = () => {
             transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1], delay: 0.18 }}
             style={{ fontSize: 15, color: 'rgba(255,255,255,0.4)', maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}
           >
-            Six reasons FINODIV students consistently outperform self-taught traders and earners.
+            Six reasons FINODIV students consistently outperform self-taught learners.
           </motion.p>
         </div>
 

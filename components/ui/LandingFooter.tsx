@@ -8,11 +8,21 @@ const NAV_COLUMNS = [
     heading: 'Learn',
     color: '#38bdf8',
     links: [
-      { label: 'All Courses',      href: '/courses' },
-      { label: 'Web3 & Blockchain',href: '/courses' },
-      { label: 'Freelancing',      href: '/courses' },
-      { label: 'Digital Marketing',href: '/courses' },
-      { label: 'Web Development',  href: '/courses' },
+      { label: 'FINODIV Academy',    href: '/courses' },
+      { label: 'All Courses',        href: '/courses' },
+      { label: 'FINODIV Teens',      href: '/login'   },
+      { label: 'Private Mentorship', href: '/login'   },
+      { label: 'Corporate Training', href: '/login'   },
+    ],
+  },
+  {
+    heading: 'Collaborate',
+    color: '#f472b6',
+    links: [
+      { label: 'Hire Talent',     href: '/login' },
+      { label: 'Refer & Earn',    href: '/login' },
+      { label: 'Partner with us', href: '/login' },
+      { label: 'Become a Tutor',  href: '/login' },
     ],
   },
   {
@@ -110,7 +120,7 @@ const LandingFooter: React.FC = () => {
     <footer
       ref={ref}
       style={{
-        background: 'linear-gradient(180deg, #0a0f1e 0%, #060b16 40%, #040810 100%)',
+        background: 'linear-gradient(180deg, #0e0c22 0%, #09081a 40%, #09081a 100%)',
         borderTop: '1px solid rgba(255,255,255,0.05)',
         position: 'relative',
         overflow: 'hidden',
@@ -356,7 +366,7 @@ const LandingFooter: React.FC = () => {
       <style>{`
         .footer-grid {
           display: grid;
-          grid-template-columns: minmax(220px, 1.4fr) repeat(3, minmax(100px, 1fr));
+          grid-template-columns: minmax(220px, 1.4fr) repeat(4, minmax(100px, 1fr));
           gap: 48px;
         }
         @media (max-width: 900px) {

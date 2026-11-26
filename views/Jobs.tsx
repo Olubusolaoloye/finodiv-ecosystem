@@ -1,392 +1,313 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { Briefcase, CheckCircle2, Clock, MapPin, Plus, Search, Wallet } from 'lucide-react';
+import { UserRole } from '../types';
 import { api } from '../services/backend';
 import { getSession } from '../services/session';
+import { convex } from '../services/convex';
+import { api as convexApi } from '../convex/_generated/api';
 import {
-  Search, MapPin, DollarSign, Briefcase, Loader2,
-  CheckCircle, Send, X, Clock,
-} from 'lucide-react';
+  Avatar, Badge, Button, Card, Dialog, EmptyState, Field, Input, Notice, PageHeader, Select, Skeleton, Textarea,
+} from '../components/ds';
+import { formatDate, plural, relativeTime } from '../lib/format';
+
+type WorkType = 'remote' | 'hybrid' | 'onsite';
 
 interface Job {
-  id: string;
+  _id: string;
+  _creationTime: number;
   title: string;
   company: string;
-  description: string;
   location: string;
-  salaryRange: string;
-  tags: string[];
-  createdAt: string;
+  type: WorkType;
+  salaryRange?: string;
+  description: string;
+  skills: string[];
+  deadline?: number;
+  postedBy?: string;
 }
 
-const TAG_ACCENT: Record<string, string> = {
-  Solidity:       '#818cf8',
-  React:          '#60a5fa',
-  DeFi:           '#a78bfa',
-  Security:       '#f87171',
-  Data:           '#fbbf24',
-  Python:         '#34d399',
-  Rust:           '#fb923c',
-  Community:      '#f472b6',
-};
+const TYPE_LABEL: Record<WorkType, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' };
 
-function tagStyle(tag: string): React.CSSProperties {
-  const c = TAG_ACCENT[tag] ?? '#94a3b8';
-  return {
-    padding: '3px 10px', borderRadius: 6,
-    background: `${c}18`, color: c,
-    border: `1px solid ${c}30`,
-    fontSize: 10, fontWeight: 700,
-    textTransform: 'uppercase', letterSpacing: '0.1em',
-  };
-}
+const EMPTY_FORM = { title: '', company: '', location: '', type: 'remote' as WorkType, salaryRange: '', skills: '', description: '', deadline: '' };
 
-function timeAgo(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime();
-  const days = Math.floor(diff / 86400000);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return `${days}d ago`;
-  return `${Math.floor(days / 7)}w ago`;
-}
+const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
+  const location = useLocation();
+  const session = getSession();
+  const userId = session?.userId ?? null;
+  const canPost = role === UserRole.EMPLOYER || role === UserRole.ADMIN;
 
-const COMPANY_COLORS = ['var(--color-accent)', '#7C3AED', '#059669', '#d97706', '#dc2626', '#0ea5e9'];
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [applied, setApplied] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState('');
+  const [type, setType] = useState<'' | WorkType>('');
+  const [skill, setSkill] = useState('');
 
-const Jobs: React.FC = () => {
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [appliedIds, setAppliedIds] = useState<Set<string>>(new Set());
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [modalJob, setModalJob] = useState<Job | null>(null);
+  const [viewing, setViewing] = useState<Job | null>(null);
   const [coverLetter, setCoverLetter] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [justApplied, setJustApplied] = useState(false);
+
+  const [posting, setPosting] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [posted, setPosted] = useState('');
+
+  const load = useCallback(async () => {
+    const [list, mine] = await Promise.all([
+      convex.query(convexApi.jobs.listActive, {}).catch(() => []),
+      userId ? api.getUserApplications(userId) : Promise.resolve([] as string[]),
+    ]);
+    setJobs((list as unknown as Job[]).sort((a, b) => b._creationTime - a._creationTime));
+    setApplied(new Set(mine));
+  }, [userId]);
+
+  useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    const init = async () => {
-      const session = getSession();
-      if (session) {
-        setUserId(session.userId);
-        const applied = await api.getUserApplications(session.userId);
-        setAppliedIds(new Set(applied));
-      }
-      const data = await api.getJobs();
-      setJobs(data);
-      setLoading(false);
-    };
-    init();
-  }, []);
+    if (canPost && (location.state as { post?: boolean } | null)?.post) setPosting(true);
+  }, [canPost, location.state]);
 
-  const allTags = useMemo(() => {
-    const s = new Set<string>();
-    jobs.forEach(j => j.tags.forEach(t => s.add(t)));
-    return Array.from(s).sort();
-  }, [jobs]);
+  const skills = useMemo(() => Array.from(new Set((jobs ?? []).flatMap(j => j.skills))).sort(), [jobs]);
 
-  const filtered = useMemo(() => jobs.filter(j => {
-    const q = searchQuery.toLowerCase();
-    const matchesSearch = !q || j.title.toLowerCase().includes(q) ||
-      j.company.toLowerCase().includes(q) || j.tags.some(t => t.toLowerCase().includes(q));
-    const matchesTag = !activeTag || j.tags.includes(activeTag);
-    return matchesSearch && matchesTag;
-  }), [jobs, searchQuery, activeTag]);
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (jobs ?? []).filter(j =>
+      (!type || j.type === type) &&
+      (!skill || j.skills.includes(skill)) &&
+      (!q || [j.title, j.company, j.location, ...j.skills].some(v => v.toLowerCase().includes(q))),
+    );
+  }, [jobs, query, type, skill]);
 
-  const openModal = (job: Job) => { setModalJob(job); setCoverLetter(''); setSubmitted(false); };
-  const closeModal = () => { setModalJob(null); setSubmitted(false); };
+  const openJob = (job: Job) => { setViewing(job); setCoverLetter(''); setJustApplied(false); };
 
   const handleApply = async () => {
-    if (!userId || !modalJob) return;
-    setSubmitting(true);
-    await api.applyToJob(userId, modalJob.id, coverLetter);
-    setAppliedIds(prev => new Set([...prev, modalJob.id]));
-    setSubmitting(false);
-    setSubmitted(true);
+    if (!userId || !viewing) return;
+    setApplying(true);
+    await api.applyToJob(userId, viewing._id, coverLetter.trim());
+    setApplied(prev => new Set([...prev, viewing._id]));
+    setApplying(false);
+    setJustApplied(true);
   };
 
+  const validate = () => {
+    const errors: Record<string, string> = {};
+    if (!form.title.trim()) errors.title = 'Enter a job title.';
+    if (!form.company.trim()) errors.company = 'Enter your company name.';
+    if (!form.location.trim()) errors.location = 'Enter a city or country, or "Anywhere".';
+    if (form.description.trim().length < 40) errors.description = 'Describe the role in at least 40 characters.';
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handlePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userId || !validate()) return;
+    setSaving(true);
+    try {
+      await convex.mutation(convexApi.jobs.createJob, {
+        title: form.title.trim(),
+        company: form.company.trim(),
+        location: form.location.trim(),
+        type: form.type,
+        salaryRange: form.salaryRange.trim() || undefined,
+        description: form.description.trim(),
+        skills: form.skills.split(',').map(s => s.trim()).filter(Boolean),
+        postedBy: userId,
+        deadline: form.deadline ? new Date(form.deadline).getTime() : undefined,
+      });
+      setPosted(form.title.trim());
+      setForm(EMPTY_FORM);
+      setPosting(false);
+      await load();
+    } catch {
+      setFormErrors({ form: 'The role could not be posted. Check your connection and try again.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const set = (key: keyof typeof EMPTY_FORM) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+    setForm(f => ({ ...f, [key]: e.target.value }));
+
   return (
-    <div style={{ minHeight: '100vh', padding: '40px 24px 80px', maxWidth: 900, margin: '0 auto' }}>
+    <div className="ui-page">
+      <PageHeader
+        title="Jobs"
+        description={canPost
+          ? 'Post roles for FINODIV learners and review who applies.'
+          : 'Roles from companies hiring FINODIV learners. Your profile, with your courses and certificates, goes with every application.'}
+        actions={canPost ? <Button icon={Plus} onClick={() => { setPosting(true); setFormErrors({}); }}>Post a role</Button> : undefined}
+      />
 
-      {/* Header */}
-      <div style={{ marginBottom: 40 }}>
-        <p className="eyebrow" style={{ marginBottom: 10 }}>Opportunities</p>
-        <h1 style={{
-          fontSize: 'clamp(1.8rem, 4vw, 2.4rem)', fontWeight: 600,
-          letterSpacing: '-0.02em', color: 'var(--color-text-primary)', marginBottom: 8,
-        }}>
-          Web3{' '}
-          <span style={{
-            background: 'linear-gradient(135deg,#7C3AED,#3B82F6)',
-            WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text',
-          }}>
-            Job Board
-          </span>
-        </h1>
-        <p style={{ fontSize: 15, color: 'var(--color-text-muted)' }}>
-          Curated opportunities at the frontier of decentralized technology.
-        </p>
-      </div>
-
-      {/* Search */}
-      <div style={{ position: 'relative', marginBottom: 20, maxWidth: 560 }}>
-        <Search style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', width: 15, height: 15, color: 'var(--color-text-muted)' }} />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Search roles, companies, or skills…"
-          style={{
-            width: '100%', padding: '12px 16px 12px 40px',
-            borderRadius: 10,
-            background: 'var(--color-bg-card)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-text-primary)',
-            fontSize: 14, outline: 'none',
-          }}
-          onFocus={e => (e.currentTarget.style.borderColor = 'rgba(139,92,246,0.5)')}
-          onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-        />
-      </div>
-
-      {/* Tag filters */}
-      {allTags.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 32 }}>
-          <button
-            onClick={() => setActiveTag(null)}
-            style={{
-              padding: '5px 14px', borderRadius: 8, fontSize: 11, fontWeight: 600, cursor: 'pointer',
-              background: !activeTag ? 'var(--color-accent)' : 'var(--color-bg-card)',
-              color: !activeTag ? '#fff' : 'var(--color-text-muted)',
-              border: `1px solid ${!activeTag ? 'var(--color-accent)' : 'var(--color-border)'}`,
-              transition: 'all 0.15s',
-            }}
-          >
-            All
-          </button>
-          {allTags.map(tag => (
-            <button
-              key={tag}
-              onClick={() => setActiveTag(activeTag === tag ? null : tag)}
-              style={{
-                padding: '5px 14px', borderRadius: 8, fontSize: 11, fontWeight: 600, cursor: 'pointer',
-                background: activeTag === tag ? 'var(--color-accent)' : 'var(--color-bg-card)',
-                color: activeTag === tag ? '#fff' : 'var(--color-text-muted)',
-                border: `1px solid ${activeTag === tag ? 'var(--color-accent)' : 'var(--color-border)'}`,
-                transition: 'all 0.15s',
-              }}
-            >
-              {tag}
-            </button>
-          ))}
-        </div>
+      {posted && (
+        <Notice tone="success" className="mb-6" title={`"${posted}" is live`} action={<button type="button" className="ui-link t-small" onClick={() => setPosted('')}>Dismiss</button>}>
+          It now appears on the jobs board. Applications show on your dashboard.
+        </Notice>
       )}
 
-      {/* Jobs */}
-      {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '80px 0' }}>
-          <Loader2 style={{ width: 28, height: 28, color: 'var(--color-accent)', animation: 'spin 1s linear infinite' }} />
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="flex-1">
+          <label htmlFor="job-search" className="visually-hidden">Search jobs</label>
+          <Input id="job-search" icon={Search} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search by title, company, place or skill" />
         </div>
-      ) : filtered.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '80px 0' }}>
-          <Briefcase style={{ width: 40, height: 40, color: 'var(--color-text-muted)', margin: '0 auto 16px' }} />
-          <p style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 8 }}>No jobs found</p>
-          <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Try a different search or filter.</p>
+        <div className="grid grid-cols-2 gap-3 sm:flex">
+          <div>
+            <label htmlFor="job-type" className="visually-hidden">Work type</label>
+            <Select id="job-type" value={type} onChange={e => setType(e.target.value as '' | WorkType)} className="sm:w-40">
+              <option value="">Any work type</option>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">On-site</option>
+            </Select>
+          </div>
+          <div>
+            <label htmlFor="job-skill" className="visually-hidden">Skill</label>
+            <Select id="job-skill" value={skill} onChange={e => setSkill(e.target.value)} className="sm:w-44" disabled={!skills.length}>
+              <option value="">Any skill</option>
+              {skills.map(s => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </div>
         </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {filtered.map((job, idx) => {
-            const applied = appliedIds.has(job.id);
-            const companyColor = COMPANY_COLORS[job.company.charCodeAt(0) % COMPANY_COLORS.length];
-            return (
-              <motion.div
-                key={job.id}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: idx * 0.04 }}
-                whileHover={{ y: -2 }}
-                style={{
-                  background: 'var(--color-bg-card)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 16, padding: '24px',
-                  transition: 'border-color 0.2s, box-shadow 0.2s',
-                }}
-                onMouseEnter={e => {
-                  (e.currentTarget as HTMLElement).style.borderColor = 'rgba(139,92,246,0.35)';
-                  (e.currentTarget as HTMLElement).style.boxShadow = '0 4px 24px rgba(139,92,246,0.08)';
-                }}
-                onMouseLeave={e => {
-                  (e.currentTarget as HTMLElement).style.borderColor = 'var(--color-border)';
-                  (e.currentTarget as HTMLElement).style.boxShadow = 'none';
-                }}
-              >
-                <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                  {/* Company avatar */}
-                  <div style={{
-                    width: 48, height: 48, borderRadius: 12,
-                    background: `${companyColor}20`,
-                    border: `1px solid ${companyColor}30`,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 18, fontWeight: 800, color: companyColor, flexShrink: 0,
-                  }}>
-                    {job.company[0]}
-                  </div>
+      </div>
 
-                  {/* Content */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 4 }}>
-                      {job.title}
-                    </h3>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>{job.company}</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--color-text-muted)' }}>
-                        <MapPin style={{ width: 11, height: 11 }} />{job.location}
-                      </span>
-                      {job.salaryRange && (
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--color-text-muted)' }}>
-                          <DollarSign style={{ width: 11, height: 11 }} />{job.salaryRange}
-                        </span>
-                      )}
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--color-text-muted)' }}>
-                        <Clock style={{ width: 11, height: 11 }} />{timeAgo(job.createdAt)}
-                      </span>
-                    </div>
-                    <p style={{ fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.6, marginBottom: 14, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
-                      {job.description}
-                    </p>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {job.tags.map(tag => (
-                          <span key={tag} style={tagStyle(tag)}>{tag}</span>
-                        ))}
-                      </div>
-                      <div style={{ marginTop: 8 }}>
-                        {applied ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8, background: 'rgba(5,150,105,0.12)', border: '1px solid rgba(5,150,105,0.25)', color: '#34d399', fontSize: 12, fontWeight: 600 }}>
-                            <CheckCircle style={{ width: 13, height: 13 }} /> Applied
-                          </div>
-                        ) : userId ? (
-                          <button
-                            onClick={() => openModal(job)}
-                            style={{
-                              display: 'flex', alignItems: 'center', gap: 6,
-                              padding: '7px 16px', borderRadius: 8,
-                              background: 'var(--color-accent)', color: '#fff',
-                              fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer',
-                              transition: 'background 0.15s',
-                            }}
-                            onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-accent-hover)')}
-                            onMouseLeave={e => (e.currentTarget.style.background = 'var(--color-accent)')}
-                          >
-                            <Send style={{ width: 12, height: 12 }} /> Apply Now
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>Sign in to apply</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      )}
+      <p className="mt-6 t-small t-muted" aria-live="polite">
+        {jobs === null ? 'Loading roles' : plural(results.length, 'open role')}
+      </p>
 
-      {/* Apply Modal */}
-      <AnimatePresence>
-        {modalJob && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            style={{
-              position: 'fixed', inset: 0, zIndex: 50,
-              background: 'var(--color-overlay)',
-              backdropFilter: 'blur(8px)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
-            }}
-            onClick={e => { if (e.target === e.currentTarget) closeModal(); }}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 16 }}
-              transition={{ duration: 0.2 }}
-              style={{
-                width: '100%', maxWidth: 520,
-                background: 'var(--color-bg-card)',
-                border: '1px solid var(--color-border)',
-                borderRadius: 20, padding: 32,
-                boxShadow: '0 32px 80px rgba(0,0,0,0.4)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 24 }}>
-                <div>
-                  <h2 style={{ fontSize: 17, fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 4 }}>{modalJob.title}</h2>
-                  <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>{modalJob.company} · {modalJob.location}</p>
+      <div className="mt-4 flex flex-col gap-3">
+        {jobs === null && Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-36" style={{ borderRadius: 'var(--radius-lg)' }} />)}
+
+        {results.map(job => {
+          const hasApplied = applied.has(job._id);
+          return (
+            <Card key={job._id} className="p-5 sm:p-6">
+              <div className="flex items-start gap-4">
+                <Avatar name={job.company} size={44} square />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em', fontFamily: 'var(--font-sans)' }}>{job.title}</h2>
+                      <p className="t-small t-secondary">{job.company}</p>
+                    </div>
+                    {hasApplied ? (
+                      <Badge tone="success" icon={CheckCircle2}>Applied</Badge>
+                    ) : (
+                      <Button size="sm" variant={job.postedBy === userId ? 'secondary' : 'primary'} onClick={() => openJob(job)}>
+                        {job.postedBy === userId ? 'View your role' : 'View and apply'}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 t-caption">
+                    <span className="inline-flex items-center gap-1.5"><MapPin size={14} aria-hidden />{job.location}, {TYPE_LABEL[job.type]}</span>
+                    {job.salaryRange && <span className="inline-flex items-center gap-1.5"><Wallet size={14} aria-hidden />{job.salaryRange}</span>}
+                    <span className="inline-flex items-center gap-1.5"><Clock size={14} aria-hidden />Posted {relativeTime(job._creationTime)}</span>
+                  </div>
+                  <p className="mt-3 t-small t-secondary line-clamp-2">{job.description}</p>
+                  {job.skills.length > 0 && (
+                    <div className="mt-4 flex flex-wrap gap-1.5">
+                      {job.skills.map(s => <Badge key={s}>{s}</Badge>)}
+                    </div>
+                  )}
                 </div>
-                <button
-                  onClick={closeModal}
-                  style={{ width: 32, height: 32, borderRadius: 8, border: '1px solid var(--color-border)', background: 'var(--color-bg-deep)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--color-text-muted)' }}
-                >
-                  <X style={{ width: 14, height: 14 }} />
-                </button>
               </div>
+            </Card>
+          );
+        })}
 
-              {submitted ? (
-                <div style={{ textAlign: 'center', padding: '24px 0' }}>
-                  <div style={{ width: 56, height: 56, borderRadius: '50%', background: 'rgba(5,150,105,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-                    <CheckCircle style={{ width: 28, height: 28, color: '#34d399' }} />
-                  </div>
-                  <h3 style={{ fontSize: 16, fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 8 }}>Application Submitted!</h3>
-                  <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginBottom: 24 }}>Your application to {modalJob.company} has been recorded. Good luck!</p>
-                  <button onClick={closeModal} style={{ padding: '10px 24px', borderRadius: 10, background: 'var(--color-accent)', color: '#fff', fontWeight: 600, fontSize: 14, border: 'none', cursor: 'pointer' }}>
-                    Close
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div style={{ marginBottom: 20 }}>
-                    <label style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--color-text-muted)', display: 'block', marginBottom: 8 }}>
-                      Cover Letter <span style={{ textTransform: 'none', fontWeight: 400 }}>(optional)</span>
-                    </label>
-                    <textarea
-                      rows={5}
-                      value={coverLetter}
-                      onChange={e => setCoverLetter(e.target.value)}
-                      placeholder="Tell them why you're the right fit for this role…"
-                      style={{
-                        width: '100%', padding: '12px 14px', borderRadius: 10,
-                        background: 'var(--color-bg-deep)',
-                        border: '1px solid var(--color-border)',
-                        color: 'var(--color-text-primary)',
-                        fontSize: 13, outline: 'none', resize: 'none',
-                        fontFamily: 'inherit', lineHeight: 1.6,
-                      }}
-                      onFocus={e => (e.currentTarget.style.borderColor = 'rgba(139,92,246,0.5)')}
-                      onBlur={e => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-                    />
-                  </div>
-                  <button
-                    onClick={handleApply}
-                    disabled={submitting}
-                    style={{
-                      width: '100%', padding: '13px', borderRadius: 10,
-                      background: 'var(--color-accent)', color: '#fff',
-                      fontWeight: 600, fontSize: 14, border: 'none', cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                      opacity: submitting ? 0.6 : 1,
-                    }}
-                  >
-                    {submitting ? <Loader2 style={{ width: 16, height: 16, animation: 'spin 1s linear infinite' }} /> : <Send style={{ width: 16, height: 16 }} />}
-                    {submitting ? 'Submitting…' : 'Submit Application'}
-                  </button>
-                </>
-              )}
-            </motion.div>
-          </motion.div>
+        {jobs !== null && results.length === 0 && (
+          <EmptyState
+            icon={Briefcase}
+            title={jobs.length ? 'No roles match those filters' : 'No open roles right now'}
+            description={jobs.length ? 'Try another search term or clear the filters.' : canPost ? 'Post the first role and it will appear here for every learner.' : 'New roles appear here as soon as companies post them.'}
+            action={jobs.length
+              ? <Button variant="secondary" onClick={() => { setQuery(''); setType(''); setSkill(''); }}>Clear filters</Button>
+              : canPost ? <Button icon={Plus} onClick={() => setPosting(true)}>Post a role</Button> : undefined}
+          />
         )}
-      </AnimatePresence>
+      </div>
+
+      <Dialog
+        open={!!viewing}
+        onClose={() => setViewing(null)}
+        title={viewing?.title ?? ''}
+        description={viewing ? `${viewing.company}, ${viewing.location} (${TYPE_LABEL[viewing.type]})` : undefined}
+        maxWidth={600}
+        footer={viewing && !justApplied && viewing.postedBy !== userId && !applied.has(viewing._id) ? (
+          <>
+            <Button variant="ghost" onClick={() => setViewing(null)}>Cancel</Button>
+            <Button onClick={handleApply} loading={applying} disabled={!userId}>Send application</Button>
+          </>
+        ) : (
+          <Button variant="secondary" onClick={() => setViewing(null)}>Close</Button>
+        )}
+      >
+        {viewing && (
+          justApplied ? (
+            <Notice tone="success" title="Application sent">
+              {viewing.company} can now see your application and your FINODIV profile.
+            </Notice>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {viewing.salaryRange && <p className="t-small"><span className="t-muted">Pay: </span>{viewing.salaryRange}</p>}
+              {viewing.deadline && <p className="t-small"><span className="t-muted">Apply by: </span>{formatDate(viewing.deadline)}</p>}
+              <p className="t-secondary" style={{ whiteSpace: 'pre-line', fontSize: 15 }}>{viewing.description}</p>
+              {viewing.postedBy !== userId && !applied.has(viewing._id) && (
+                <Field label="Cover letter" htmlFor="cover-letter" optional hint="Say why the role suits you and link to work you are proud of.">
+                  <Textarea id="cover-letter" rows={5} value={coverLetter} onChange={e => setCoverLetter(e.target.value)} />
+                </Field>
+              )}
+            </div>
+          )
+        )}
+      </Dialog>
+
+      <Dialog
+        open={posting}
+        onClose={() => setPosting(false)}
+        title="Post a role"
+        description="The role goes live on the jobs board as soon as you post it."
+        maxWidth={640}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPosting(false)}>Cancel</Button>
+            <Button type="submit" form="post-role" loading={saving}>Post role</Button>
+          </>
+        }
+      >
+        <form id="post-role" onSubmit={handlePost} noValidate className="grid gap-5 sm:grid-cols-2">
+          {formErrors.form && <Notice tone="danger" className="sm:col-span-2">{formErrors.form}</Notice>}
+          <Field label="Job title" htmlFor="role-title" error={formErrors.title} className="sm:col-span-2">
+            <Input id="role-title" value={form.title} onChange={set('title')} placeholder="Junior smart contract engineer" aria-invalid={!!formErrors.title || undefined} />
+          </Field>
+          <Field label="Company" htmlFor="role-company" error={formErrors.company}>
+            <Input id="role-company" value={form.company} onChange={set('company')} autoComplete="organization" aria-invalid={!!formErrors.company || undefined} />
+          </Field>
+          <Field label="Location" htmlFor="role-location" error={formErrors.location}>
+            <Input id="role-location" value={form.location} onChange={set('location')} placeholder="Lagos, or Anywhere" aria-invalid={!!formErrors.location || undefined} />
+          </Field>
+          <Field label="Work type" htmlFor="role-type">
+            <Select id="role-type" value={form.type} onChange={set('type')}>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">On-site</option>
+            </Select>
+          </Field>
+          <Field label="Pay" htmlFor="role-pay" optional>
+            <Input id="role-pay" value={form.salaryRange} onChange={set('salaryRange')} placeholder="₦400,000 to ₦600,000 a month" />
+          </Field>
+          <Field label="Skills" htmlFor="role-skills" optional hint="Separate skills with commas." className="sm:col-span-2">
+            <Input id="role-skills" value={form.skills} onChange={set('skills')} placeholder="Solidity, Foundry, React" />
+          </Field>
+          <Field label="Description" htmlFor="role-description" error={formErrors.description} className="sm:col-span-2" hint="What the person will do, who they will work with and what you need from them.">
+            <Textarea id="role-description" rows={6} value={form.description} onChange={set('description')} aria-invalid={!!formErrors.description || undefined} />
+          </Field>
+          <Field label="Closing date" htmlFor="role-deadline" optional>
+            <Input id="role-deadline" type="date" value={form.deadline} onChange={set('deadline')} />
+          </Field>
+        </form>
+      </Dialog>
     </div>
   );
 };

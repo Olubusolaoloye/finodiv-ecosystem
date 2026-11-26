@@ -1,13 +1,13 @@
-
 import React from 'react';
-import { NavLink } from 'react-router-dom';
-import { UserRole } from '../types';
-import Logo from './Logo';
+import { Link, NavLink } from 'react-router-dom';
+import type { LucideIcon } from 'lucide-react';
 import {
-  LayoutDashboard, BookOpen, Users, Briefcase, Settings, LogOut,
-  Award, ShieldCheck, MessageSquare, Compass, Zap, Upload,
-  ClipboardList, GraduationCap, ChevronLeft, ChevronRight,
+  Award, BookOpen, Briefcase, ClipboardList, Compass, GraduationCap, LayoutDashboard, LogOut,
+  MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, SlidersHorizontal, Sun, Upload, Users,
 } from 'lucide-react';
+import { UserRole } from '../types';
+import Logo, { Wordmark } from './Logo';
+import { Avatar, IconButton } from './ds';
 
 interface SidebarProps {
   role: UserRole;
@@ -16,296 +16,168 @@ interface SidebarProps {
   onLogout: () => void;
   displayName?: string | null;
   authEmail?: string | null;
-  userId?: string | null;
   isDarkMode?: boolean;
+  onToggleTheme: () => void;
 }
 
+interface NavItem { icon: LucideIcon; label: string; short: string; path: string; end?: boolean }
+
+const NAV: Record<'learner' | 'employer' | 'educator' | 'admin', NavItem[]> = {
+  learner: [
+    { icon: LayoutDashboard, label: 'Dashboard', short: 'Home', path: '/dashboard' },
+    { icon: BookOpen, label: 'Courses', short: 'Courses', path: '/courses' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
+    { icon: Briefcase, label: 'Jobs', short: 'Jobs', path: '/jobs' },
+    { icon: ClipboardList, label: 'Projects', short: 'Projects', path: '/submit-project' },
+    { icon: Award, label: 'Certificates', short: 'Certificates', path: '/certificates' },
+    { icon: Compass, label: 'Career Compass', short: 'Compass', path: '/career-compass' },
+  ],
+  employer: [
+    { icon: LayoutDashboard, label: 'Overview', short: 'Home', path: '/dashboard' },
+    { icon: Users, label: 'Find talent', short: 'Talent', path: '/talent' },
+    { icon: Briefcase, label: 'Jobs', short: 'Jobs', path: '/jobs' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
+    { icon: ShieldCheck, label: 'Company verification', short: 'Verify', path: '/verification' },
+  ],
+  educator: [
+    { icon: GraduationCap, label: 'Teaching', short: 'Teaching', path: '/educator', end: true },
+    { icon: Upload, label: 'New course', short: 'New', path: '/educator/upload' },
+    { icon: BookOpen, label: 'Course catalog', short: 'Courses', path: '/courses' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
+  ],
+  admin: [
+    { icon: LayoutDashboard, label: 'Overview', short: 'Home', path: '/dashboard' },
+    { icon: BookOpen, label: 'Courses', short: 'Courses', path: '/admin/courses' },
+    { icon: Users, label: 'Users', short: 'Users', path: '/admin/users' },
+    { icon: SlidersHorizontal, label: 'Platform settings', short: 'Settings', path: '/admin/settings' },
+  ],
+};
+
+const ROLE_LABEL: Partial<Record<UserRole, string>> = {
+  [UserRole.LEARNER]: 'Learner',
+  [UserRole.EMPLOYER]: 'Employer',
+  [UserRole.EDUCATOR]: 'Educator',
+  [UserRole.ADMIN]: 'Admin',
+  [UserRole.MOD]: 'Moderator',
+};
+
+export const navFor = (role: UserRole) =>
+  role === UserRole.ADMIN ? NAV.admin :
+  role === UserRole.EMPLOYER ? NAV.employer :
+  role === UserRole.EDUCATOR ? NAV.educator :
+  NAV.learner;
+
 const Sidebar: React.FC<SidebarProps> = ({
-  role, isOpen, setIsOpen, onLogout, displayName, authEmail, userId, isDarkMode,
+  role, isOpen, setIsOpen, onLogout, displayName, authEmail, isDarkMode, onToggleTheme,
 }) => {
-  const learnerLinks = [
-    { icon: LayoutDashboard, label: 'Dashboard',      path: '/dashboard' },
-    { icon: Compass,          label: 'Career Compass', path: '/career-compass' },
-    { icon: BookOpen,         label: 'Courses',        path: '/courses' },
-    { icon: MessageSquare,    label: 'Chats',           path: '/community' },
-    { icon: Award,            label: 'Certificates',   path: '/certificates' },
-  ];
-
-  const employerLinks = [
-    { icon: LayoutDashboard, label: 'Overview',        path: '/dashboard' },
-    { icon: Users,           label: 'Talent Search',   path: '/talent' },
-    { icon: Briefcase,       label: 'Job Posts',       path: '/jobs' },
-    { icon: MessageSquare,   label: 'Messages',        path: '/messages' },
-    { icon: ShieldCheck,     label: 'Company Profile', path: '/profile/current' },
-  ];
-
-  const educatorLinks = [
-    { icon: GraduationCap, label: 'Teaching Hub',   path: '/educator' },
-    { icon: Upload,        label: 'Upload Course',  path: '/educator/upload' },
-    { icon: ClipboardList, label: 'Submissions',    path: '/educator/submissions' },
-    { icon: BookOpen,      label: 'Browse Courses', path: '/courses' },
-    { icon: MessageSquare, label: 'Chats',           path: '/community' },
-  ];
-
-  const adminLinks = [
-    { icon: LayoutDashboard, label: 'Admin Hub',      path: '/dashboard' },
-    { icon: BookOpen,        label: 'Manage Courses', path: '/admin/courses' },
-    { icon: Users,           label: 'Platform Users', path: '/admin/users' },
-    { icon: Zap,             label: 'System Control', path: '/admin/settings' },
-  ];
-
-  const links =
-    role === UserRole.ADMIN    ? adminLinks    :
-    role === UserRole.EMPLOYER ? employerLinks :
-    role === UserRole.EDUCATOR ? educatorLinks :
-    learnerLinks;
-
-  const initials = (displayName || authEmail || 'U').charAt(0).toUpperCase();
-
-  const gradientBg = isDarkMode
-    ? 'linear-gradient(160deg, #2D1B69 0%, #1E3A8A 100%)'
-    : 'linear-gradient(160deg, #4C1D95 0%, #1D4ED8 100%)';
+  const links = navFor(role);
+  const name = displayName || authEmail?.split('@')[0] || 'Your account';
+  const ThemeIcon = isDarkMode ? Sun : Moon;
 
   return (
     <>
-      {/* ── Desktop sidebar (hidden on mobile) ─────────────────────── */}
       <aside
-        className="hidden md:flex flex-col overflow-hidden"
+        aria-label="App navigation"
+        className="hidden shrink-0 flex-col md:flex"
         style={{
-          background: gradientBg,
-          width: isOpen ? 260 : 72,
-          minHeight: '100vh',
-          flexShrink: 0,
-          transition: 'width 0.3s cubic-bezier(0.4,0,0.2,1)',
-          position: 'relative',
-          zIndex: 40,
+          width: isOpen ? 248 : 72,
+          background: 'var(--color-bg-card)',
+          borderRight: '1px solid var(--color-border)',
+          transition: 'width 0.2s ease',
         }}
       >
-        {/* Logo */}
-        <div
-          className="flex items-center shrink-0"
-          style={{
-            height: 72,
-            padding: isOpen ? '0 20px' : '0',
-            justifyContent: isOpen ? 'flex-start' : 'center',
-            gap: 10,
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <Logo className="w-9 h-9 shrink-0" />
-          {isOpen && (
-            <span style={{ color: '#fff', fontWeight: 700, fontSize: 17, letterSpacing: '0.02em', whiteSpace: 'nowrap' }}>
-              FINODIV
-            </span>
+        <div className="flex h-16 shrink-0 items-center px-3" style={{ justifyContent: isOpen ? 'space-between' : 'center' }}>
+          {isOpen ? (
+            <Link to="/dashboard" aria-label="FINODIV dashboard" className="rounded-lg pl-1.5"><Wordmark size={28} /></Link>
+          ) : (
+            <Link to="/dashboard" aria-label="FINODIV dashboard" className="rounded-lg"><Logo size={30} /></Link>
           )}
+          {isOpen && <IconButton icon={PanelLeftClose} label="Collapse sidebar" onClick={() => setIsOpen(false)} />}
         </div>
 
-        {/* Collapse toggle */}
-        <button
-          onClick={() => setIsOpen(!isOpen)}
-          style={{
-            position: 'absolute', right: -12, top: 84,
-            width: 24, height: 24, borderRadius: '50%',
-            background: '#fff',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
-            cursor: 'pointer', border: 'none', zIndex: 10, color: '#4C1D95',
-            transition: 'transform 0.15s',
-          }}
-          className="hover:scale-110"
-        >
-          {isOpen ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        </button>
-
-        {/* Section label */}
-        {isOpen && (
-          <div style={{ padding: '20px 20px 8px' }}>
-            <span style={{ color: 'rgba(255,255,255,0.35)', fontSize: 10, fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase' }}>
-              Navigation
-            </span>
+        {!isOpen && (
+          <div className="flex justify-center pb-2">
+            <IconButton icon={PanelLeftOpen} label="Expand sidebar" onClick={() => setIsOpen(true)} />
           </div>
         )}
 
-        {/* Nav links */}
-        <nav
-          className="flex-1 overflow-y-auto custom-scrollbar"
-          style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 2 }}
-        >
-          {links.map((link) => (
+        <nav className="custom-scrollbar flex flex-1 flex-col gap-1 overflow-y-auto px-3 pt-2">
+          {links.map(link => (
             <NavLink
               key={link.path}
               to={link.path}
-              style={({ isActive }) => ({
-                display: 'flex', alignItems: 'center', gap: 12,
-                padding: '11px 12px', borderRadius: 12, textDecoration: 'none',
-                transition: 'all 0.15s', whiteSpace: 'nowrap',
-                fontWeight: isActive ? 600 : 500, fontSize: 14,
-                justifyContent: isOpen ? 'flex-start' : 'center',
-                backgroundColor: isActive ? 'rgba(255,255,255,0.95)' : 'transparent',
-                color: isActive ? '#4C1D95' : 'rgba(255,255,255,0.75)',
-                boxShadow: isActive ? '0 2px 8px rgba(0,0,0,0.15)' : 'none',
-              })}
-              className={({ isActive }) => isActive ? '' : 'hover:bg-white/10 hover:!text-white'}
+              end={link.end}
+              className="ui-sidelink"
+              title={isOpen ? undefined : link.label}
+              style={isOpen ? undefined : { justifyContent: 'center', padding: 0 }}
             >
-              <link.icon className="w-5 h-5 shrink-0" />
-              {isOpen && <span>{link.label}</span>}
+              <link.icon aria-hidden />
+              {isOpen ? <span className="truncate">{link.label}</span> : <span className="visually-hidden">{link.label}</span>}
             </NavLink>
           ))}
         </nav>
 
-        {/* Decorative circles */}
-        <div style={{ position: 'relative', height: 80, overflow: 'hidden', flexShrink: 0 }}>
-          <div style={{ position: 'absolute', right: -20, bottom: -20, width: 100, height: 100, borderRadius: '50%', background: 'rgba(255,255,255,0.04)' }} />
-          <div style={{ position: 'absolute', right: 20, bottom: -30, width: 70, height: 70, borderRadius: '50%', background: 'rgba(255,255,255,0.04)' }} />
-        </div>
-
-        {/* Bottom: settings + logout + user */}
-        <div style={{ padding: '0 10px 12px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div className="flex flex-col gap-1 px-3 pb-3 pt-3" style={{ borderTop: '1px solid var(--color-border)' }}>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="ui-sidelink"
+            title={isOpen ? undefined : isDarkMode ? 'Use light theme' : 'Use dark theme'}
+            style={isOpen ? undefined : { justifyContent: 'center', padding: 0 }}
+          >
+            <ThemeIcon aria-hidden />
+            {isOpen ? <span>{isDarkMode ? 'Light theme' : 'Dark theme'}</span> : <span className="visually-hidden">{isDarkMode ? 'Use light theme' : 'Use dark theme'}</span>}
+          </button>
           <NavLink
             to="/settings"
-            style={({ isActive }) => ({
-              display: 'flex', alignItems: 'center', gap: 12,
-              padding: '10px 12px', borderRadius: 12, textDecoration: 'none',
-              fontSize: 14, fontWeight: 500,
-              justifyContent: isOpen ? 'flex-start' : 'center',
-              backgroundColor: isActive ? 'rgba(255,255,255,0.95)' : 'transparent',
-              color: isActive ? '#4C1D95' : 'rgba(255,255,255,0.65)',
-              marginTop: 8,
-            })}
-            className={({ isActive }) => isActive ? '' : 'hover:bg-white/10 hover:!text-white'}
+            className="ui-sidelink"
+            title={isOpen ? undefined : 'Settings'}
+            style={isOpen ? undefined : { justifyContent: 'center', padding: 0 }}
           >
-            <Settings className="w-5 h-5 shrink-0" />
-            {isOpen && <span>Settings</span>}
+            <Settings aria-hidden />
+            {isOpen ? <span>Settings</span> : <span className="visually-hidden">Settings</span>}
           </NavLink>
 
-          <button
-            onClick={onLogout}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 12,
-              padding: '10px 12px', borderRadius: 12, border: 'none',
-              fontSize: 14, fontWeight: 500, cursor: 'pointer',
-              justifyContent: isOpen ? 'flex-start' : 'center',
-              backgroundColor: 'transparent', color: 'rgba(255,120,120,0.85)',
-              width: '100%', transition: 'all 0.15s',
-            }}
-            className="hover:bg-red-500/15 hover:!text-red-300"
-          >
-            <LogOut className="w-5 h-5 shrink-0" />
-            {isOpen && <span>Log Out</span>}
-          </button>
-
-          <NavLink
-            to="/settings"
-            style={({ isActive }) => ({
-              marginTop: 8, padding: '10px 12px', borderRadius: 12,
-              background: isActive ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.08)',
-              display: 'flex', alignItems: 'center', gap: 10,
-              justifyContent: isOpen ? 'flex-start' : 'center',
-              textDecoration: 'none', cursor: 'pointer',
-              transition: 'background 0.15s',
-              border: '1px solid rgba(255,255,255,0.06)',
-            })}
-            className="hover:!bg-white/15"
-          >
-            {({ isActive }) => (
+          <div className="mt-2 flex items-center gap-2.5 rounded-xl px-1.5 py-1.5" style={{ justifyContent: isOpen ? 'flex-start' : 'center' }}>
+            <Link to="/profile/current" aria-label="View your profile" className="shrink-0 rounded-full">
+              <Avatar name={name} size={34} />
+            </Link>
+            {isOpen && (
               <>
-                {userId ? (
-                  <img src={`https://i.pravatar.cc/100?u=${userId}`} alt="avatar" style={{ width: 34, height: 34, borderRadius: 10, objectFit: 'cover', flexShrink: 0, border: isActive ? '2px solid #7C3AED' : '2px solid rgba(255,255,255,0.15)' }} />
-                ) : (
-                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
-                    {initials}
-                  </div>
-                )}
-                {isOpen && (
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <p style={{ color: isActive ? '#4C1D95' : '#fff', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {displayName || authEmail?.split('@')[0] || 'User'}
-                    </p>
-                    <p style={{ color: isActive ? '#7C3AED' : 'rgba(255,255,255,0.45)', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {isActive ? 'Settings' : authEmail || ''}
-                    </p>
-                  </div>
-                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate" style={{ fontSize: 14, fontWeight: 600 }}>{name}</p>
+                  <p className="truncate t-caption">{ROLE_LABEL[role] ?? 'Member'}</p>
+                </div>
+                <IconButton icon={LogOut} label="Log out" onClick={onLogout} />
               </>
             )}
-          </NavLink>
+          </div>
+          {!isOpen && (
+            <div className="flex justify-center">
+              <IconButton icon={LogOut} label="Log out" onClick={onLogout} />
+            </div>
+          )}
         </div>
       </aside>
 
-      {/* ── Mobile bottom nav (visible only on mobile) ──────────────── */}
       <nav
-        className="mobile-bottom-nav fixed bottom-0 left-0 right-0 z-50"
+        aria-label="App navigation"
+        className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-50"
         style={{
-          background: gradientBg,
-          borderTop: '1px solid rgba(255,255,255,0.12)',
-          alignItems: 'stretch',
+          background: 'var(--color-bg-card)',
+          borderTop: '1px solid var(--color-border)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          boxShadow: '0 -4px 24px rgba(0,0,0,0.35)',
         }}
       >
-        {links.slice(0, 4).map((link) => (
-          <NavLink
-            key={link.path}
-            to={link.path}
-            style={({ isActive }) => ({
-              flex: 1,
-              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-              gap: 4, padding: '10px 4px',
-              textDecoration: 'none',
-              color: isActive ? '#fff' : 'rgba(255,255,255,0.45)',
-              position: 'relative',
-              transition: 'color 0.15s',
-            })}
-          >
-            {({ isActive }) => (
-              <>
-                {isActive && (
-                  <span style={{
-                    position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)',
-                    width: 32, height: 2, borderRadius: 999,
-                    background: 'rgba(255,255,255,0.9)',
-                  }} />
-                )}
-                <link.icon style={{ width: 20, height: 20 }} strokeWidth={isActive ? 2 : 1.5} />
-                <span style={{ fontSize: 9, fontWeight: isActive ? 700 : 500, letterSpacing: '0.04em' }}>
-                  {link.label.split(' ')[0]}
-                </span>
-              </>
-            )}
+        {links.slice(0, 4).map(link => (
+          <NavLink key={link.path} to={link.path} end={link.end} className="ui-tabbar-link">
+            <link.icon aria-hidden />
+            <span>{link.short}</span>
           </NavLink>
         ))}
-
-        {/* Profile avatar → Settings */}
-        <NavLink
-          to="/settings"
-          style={({ isActive }) => ({
-            flex: 1,
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-            gap: 4, padding: '8px 4px',
-            textDecoration: 'none',
-            color: isActive ? '#fff' : 'rgba(255,255,255,0.65)',
-            position: 'relative', transition: 'color 0.15s',
-          })}
-        >
-          {({ isActive }) => (
-            <>
-              {isActive && (
-                <span style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', width: 32, height: 2, borderRadius: 999, background: 'rgba(255,255,255,0.9)' }} />
-              )}
-              {userId ? (
-                <img
-                  src={`https://i.pravatar.cc/100?u=${userId}`}
-                  alt="profile"
-                  style={{ width: 26, height: 26, borderRadius: 8, objectFit: 'cover', border: isActive ? '2px solid #fff' : '2px solid rgba(255,255,255,0.3)' }}
-                />
-              ) : (
-                <div style={{ width: 26, height: 26, borderRadius: 8, background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 11 }}>
-                  {initials}
-                </div>
-              )}
-              <span style={{ fontSize: 9, fontWeight: isActive ? 700 : 500, letterSpacing: '0.04em' }}>Profile</span>
-            </>
-          )}
+        <NavLink to="/settings" className="ui-tabbar-link">
+          <Avatar name={name} size={24} />
+          <span>Profile</span>
         </NavLink>
       </nav>
     </>

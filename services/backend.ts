@@ -20,7 +20,7 @@ function convexCourseToUI(row: any): Course {
     category: row.category,
     level: row.level,
     duration: row.duration,
-    image: row.imageUrl || `https://picsum.photos/seed/${row._id}/800/450`,
+    image: row.imageUrl || '',
     rating: row.rating,
     niche: row.niche || row.category,
   };
@@ -512,7 +512,9 @@ class BackendService {
   async getMySubmission(assignmentId: string, userId: string): Promise<{ id: string; content: string; status: string; grade: number | null; feedback: string | null } | null> {
     try {
       const all = await convex.query(convexApi.submissions.listByUser, { userId });
-      const sub = all.find((s: any) => s.assignmentId === assignmentId);
+      const sub = all
+        .filter((s: any) => s.assignmentId === assignmentId)
+        .sort((a: any, b: any) => b._creationTime - a._creationTime)[0];
       if (!sub) return null;
       return {
         id: sub._id as string,

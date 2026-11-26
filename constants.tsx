@@ -355,7 +355,7 @@ export const COURSES: Course[] = [
     category: 'Smart Contracts',
     level: 'Advanced',
     duration: '20h',
-    image: 'https://picsum.photos/seed/solidity/800/450',
+    image: '',
     niche: 'Blockchain Development'
   },
   {
@@ -367,7 +367,7 @@ export const COURSES: Course[] = [
     category: 'Marketing',
     level: 'Intermediate',
     duration: '12h',
-    image: 'https://picsum.photos/seed/marketing/800/450',
+    image: '',
     niche: 'Web3 Marketing'
   },
   {
@@ -379,7 +379,7 @@ export const COURSES: Course[] = [
     category: 'DeFi',
     level: 'Beginner',
     duration: '8h',
-    image: 'https://picsum.photos/seed/defi/800/450',
+    image: '',
     niche: 'DeFi Fundamentals'
   },
   {
@@ -391,7 +391,7 @@ export const COURSES: Course[] = [
     category: 'Security',
     level: 'Intermediate',
     duration: '15h',
-    image: 'https://picsum.photos/seed/security/800/450',
+    image: '',
     niche: 'Blockchain Development'
   }
 ];
