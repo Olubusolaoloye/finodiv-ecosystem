@@ -15,7 +15,8 @@ const TalentSearch: React.FC = () => {
 
   useEffect(() => {
     convex.query(convexApi.profiles.getLeaderboard, { limit: 100 })
-      .then(rows => setLearners(rows.filter(r => r.role === 'LEARNER' && r.status === 'active').map(r => ({
+      // The server only returns active accounts here.
+      .then(rows => setLearners(rows.filter(r => r.role === 'LEARNER').map(r => ({
         userId: r.userId, name: r.name, bio: r.bio, xp: r.xp, badge: r.badge, avatarUrl: r.avatarUrl,
       }))))
       .catch(() => setLearners([]));

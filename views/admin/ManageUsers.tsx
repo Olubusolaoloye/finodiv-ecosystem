@@ -13,12 +13,14 @@ import {
 import type { Tone } from '../../components/ds';
 import { formatDate, plural } from '../../lib/format';
 
-type Account = FunctionReturnType<typeof convexApi.profiles.getLeaderboard>[number];
+type Account = FunctionReturnType<typeof convexApi.profiles.listAccounts>[number];
 type Role = Account['role'];
+// Admin roles are only granted in the Convex dashboard, never from this page.
+type AssignableRole = 'LEARNER' | 'EDUCATOR' | 'EMPLOYER' | 'MOD';
 type Filter = 'all' | 'learners' | 'employers' | 'educators' | 'staff';
 
 // The server returns at most this many accounts, ordered by XP.
-const ACCOUNT_CAP = 100;
+const ACCOUNT_CAP = 500;
 
 const ROLE_LABEL: Record<Role, string> = {
   GUEST: 'Learner', LEARNER: 'Learner', EMPLOYER: 'Employer', EDUCATOR: 'Educator', ADMIN: 'Admin', MOD: 'Moderator',
@@ -33,7 +35,7 @@ const FILTER_ROLES: Record<Exclude<Filter, 'all'>, Role[]> = {
   staff: ['ADMIN', 'MOD'],
 };
 
-const ASSIGNABLE: Array<{ role: Role; label: string; description: string }> = [
+const ASSIGNABLE: Array<{ role: AssignableRole; label: string; description: string }> = [
   { role: 'LEARNER', label: 'Learner', description: 'Takes courses, hands in projects and applies for jobs.' },
   { role: 'EDUCATOR', label: 'Educator', description: 'Creates courses and grades the work handed in.' },
   { role: 'EMPLOYER', label: 'Employer', description: 'Posts roles, reviews applicants and searches for talent.' },
@@ -44,7 +46,7 @@ const signupLink = () => `${window.location.origin}${window.location.pathname}#/
 
 const ManageUsers: React.FC = () => {
   const session = getSession();
-  const accounts = useQuery(convexApi.profiles.getLeaderboard, { limit: ACCOUNT_CAP });
+  const accounts = useQuery(convexApi.profiles.listAccounts, session ? { sessionToken: session.token, limit: ACCOUNT_CAP } : 'skip');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [copied, setCopied] = useState(false);
@@ -91,7 +93,7 @@ const ManageUsers: React.FC = () => {
     setSaving(true);
     setError('');
     try {
-      await convex.mutation(convexApi.profiles.updateRole, { userId: editing.userId, role: nextRole });
+      await convex.mutation(convexApi.profiles.updateRole, { sessionToken: session?.token ?? '', userId: editing.userId, role: nextRole as AssignableRole });
       const label = ROLE_LABEL[nextRole].toLowerCase();
       setToast(`${editing.name} is now ${/^[aeiou]/.test(label) ? 'an' : 'a'} ${label}.`);
       setEditing(null);

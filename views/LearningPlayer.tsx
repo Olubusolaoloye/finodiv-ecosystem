@@ -81,8 +81,8 @@ const LearningPlayer: React.FC = () => {
       if (!enrolled) { navigate(`/courses/${courseId}`, { replace: true }); return; }
       const [courses, rows, enrollment, assignment] = await Promise.all([
         api.getCourses(),
-        convex.query(convexApi.courses.getLessons, { courseId: courseId as Id<'courses'> }).catch(() => []),
-        convex.query(convexApi.enrollments.getEnrollment, { userId: session.userId, courseId: courseId as Id<'courses'> }).catch(() => null),
+        convex.query(convexApi.courses.getLessonContent, { sessionToken: session.token, courseId: courseId as Id<'courses'> }).catch(() => []),
+        convex.query(convexApi.enrollments.getEnrollment, { sessionToken: session.token, courseId: courseId as Id<'courses'> }).catch(() => null),
         api.getAssignment(courseId).catch(() => null),
       ]);
       if (!alive) return;
@@ -122,7 +122,7 @@ const LearningPlayer: React.FC = () => {
     setError('');
     try {
       await convex.mutation(convexApi.enrollments.completeLesson, {
-        userId: session.userId,
+        sessionToken: session.token,
         courseId: courseId as Id<'courses'>,
         lessonId: lesson._id as Id<'lessons'>,
       });

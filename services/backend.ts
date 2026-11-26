@@ -1,12 +1,9 @@
-
 import { api as convexApi } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
-import {
-  User, UserRole, WalletBinding, PaymentRecord, CertificateNFT,
-  PaymentMethod, Course, Talent
-} from '../types';
-import { COURSES, TALENTS } from '../constants';
+import { WalletBinding, PaymentRecord, CertificateNFT, PaymentMethod, Course } from '../types';
+import { COURSES } from '../constants';
 import { convex } from './convex';
+import { sessionToken } from './session';
 
 // ── Convex → UI mappers ───────────────────────────────────────────────────────
 
@@ -23,20 +20,6 @@ function convexCourseToUI(row: any): Course {
     image: row.imageUrl || '',
     rating: row.rating,
     niche: row.niche || row.category,
-  };
-}
-
-function convexPaymentToUI(row: any): PaymentRecord {
-  return {
-    id: row._id as string,
-    userId: row.userId,
-    courseId: row.courseId as string,
-    method: row.method as PaymentMethod,
-    amount: row.amount,
-    status: row.status as any,
-    txHash: row.txHash,
-    reference: row.reference,
-    createdAt: new Date(row._creationTime).toISOString(),
   };
 }
 
@@ -66,32 +49,14 @@ function lsLoad<T>(key: string, def: T): T {
 }
 function lsSave(key: string, data: any) { localStorage.setItem(key, JSON.stringify(data)); }
 
-// Is this a real Supabase UUID (not a mock u_xxx wallet id)?
+// Real accounts have UUID ids; demo and wallet-only users do not.
 const isUUID = (id: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 // ── BackendService ────────────────────────────────────────────────────────────
+// Server calls send the session token; the backend works out who is asking.
 
 class BackendService {
-
-  // --- Auth ---
-
-  async loginWithGoogle(email: string, _name: string): Promise<User> {
-    return {
-      id: `u_${Math.random().toString(36).substr(2, 9)}`,
-      email,
-      name: email.split('@')[0],
-      role: UserRole.LEARNER,
-      avatar: `https://i.pravatar.cc/150?u=${email}`,
-      authProvider: 'google',
-      createdAt: new Date().toISOString(),
-      status: 'active',
-    };
-  }
-
-  async verifyWalletSignature(_address: string, _sig: string, _nonce: string): Promise<User | null> {
-    return null;
-  }
 
   // --- Courses ---
 
@@ -104,121 +69,21 @@ class BackendService {
     }
   }
 
-  async addCourse(course: Course): Promise<Course> {
-    try {
-      await convex.mutation(convexApi.courses.create, {
-        title: course.title,
-        description: course.description,
-        instructorId: 'admin',
-        instructorName: course.instructor,
-        price: course.price,
-        category: course.category,
-        level: (course.level as any) || 'Beginner',
-        duration: course.duration,
-        imageUrl: course.image || undefined,
-        niche: course.niche || undefined,
-      });
-    } catch (e) {
-      console.error('addCourse:', e);
-    }
-    return course;
-  }
-
-  async deleteCourse(id: string): Promise<void> {
-    try {
-      await convex.mutation(convexApi.courses.deleteById, { id: id as Id<'courses'> });
-    } catch (e) {
-      console.error('deleteCourse:', e);
-    }
-  }
-
-  async updateCourse(id: string, patch: Partial<Course>): Promise<void> {
-    try {
-      const args: Record<string, unknown> = { id: id as Id<'courses'> };
-      if (patch.title       !== undefined) args.title    = patch.title;
-      if (patch.description !== undefined) args.description = patch.description;
-      if (patch.price       !== undefined) args.price    = patch.price;
-      if (patch.category    !== undefined) args.category = patch.category;
-      if (patch.level       !== undefined) args.level    = patch.level;
-      if (patch.image       !== undefined) args.imageUrl = patch.image;
-      await convex.mutation(convexApi.courses.update, args as any);
-    } catch (e) {
-      console.error('updateCourse:', e);
-    }
-  }
-
-  // --- Talents ---
-
-  async getTalents(): Promise<Talent[]> {
-    try {
-      const profiles = await convex.query(convexApi.profiles.getLeaderboard, { limit: 30 });
-      if (!profiles.length) return [...TALENTS];
-      return profiles.map((row: any): Talent => ({
-        id: row.userId,
-        name: row.name,
-        title: 'Web3 Builder',
-        bio: row.bio || 'A passionate Web3 professional on the FINODIV ecosystem.',
-        skills: [],
-        avatar: row.avatarUrl || `https://i.pravatar.cc/150?u=${row.userId}`,
-        verified: row.xp > 100,
-        rating: Math.min(5, 3.5 + (row.xp || 0) / 2000),
-        portfolio: [],
-        feedback: [],
-      }));
-    } catch {
-      return [...TALENTS];
-    }
-  }
-
   // --- Jobs ---
 
-  async getJobs(): Promise<Array<{
-    id: string; title: string; company: string; description: string;
-    location: string; salaryRange: string; tags: string[]; createdAt: string;
-    postedBy?: string;
-  }>> {
+  /** Ids of the jobs the signed-in person has applied to. */
+  async getUserApplications(): Promise<string[]> {
+    const token = sessionToken();
+    if (!token) return [];
     try {
-      const jobs = await convex.query(convexApi.jobs.listActive, {});
-      return jobs.map((row: any) => ({
-        id: row._id as string,
-        title: row.title,
-        company: row.company,
-        description: row.description,
-        location: row.location,
-        salaryRange: row.salaryRange || '',
-        tags: row.skills || [],
-        createdAt: new Date(row._creationTime).toISOString(),
-        postedBy: row.postedBy,
-      }));
+      const apps = await convex.query(convexApi.jobs.getApplicationsForUser, { sessionToken: token });
+      return apps.map(a => a.jobId as string);
     } catch {
       return [];
     }
   }
 
-  async applyToJob(userId: string, jobId: string, coverLetter: string): Promise<void> {
-    if (!isUUID(userId)) return;
-    try {
-      await convex.mutation(convexApi.jobs.applyToJob, {
-        jobId: jobId as Id<'jobs'>,
-        userId,
-        coverLetter,
-      });
-    } catch (e) {
-      console.error('applyToJob:', e);
-    }
-  }
-
-  async getUserApplications(userId: string): Promise<string[]> {
-    if (!isUUID(userId)) return [];
-    try {
-      const apps = await convex.query(convexApi.jobs.getApplicationsForUser, { userId });
-      return apps.map((a: any) => a.jobId as string);
-    } catch {
-      return [];
-    }
-  }
-
-  // --- Wallet Binding (stored on profile in Convex) ---
+  // --- Wallet binding (stored on the profile) ---
 
   async generateBindingNonce(userId: string): Promise<string> {
     const nonce = Math.random().toString(36).substr(2, 9);
@@ -227,19 +92,9 @@ class BackendService {
 
   async bindWallet(userId: string, address: string, _signature: string): Promise<WalletBinding> {
     const binding: WalletBinding = { userId, address, chainId: 56, boundAt: new Date().toISOString(), isPrimary: true };
-    if (isUUID(userId)) {
-      try {
-        // Fetch current profile to keep name/email
-        const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
-        await convex.mutation(convexApi.profiles.upsert, {
-          userId,
-          name: profile?.name || '',
-          email: profile?.email || '',
-          walletAddress: address,
-        });
-      } catch (e) {
-        console.error('bindWallet:', e);
-      }
+    const token = sessionToken();
+    if (isUUID(userId) && token) {
+      await convex.mutation(convexApi.profiles.setWallet, { sessionToken: token, walletAddress: address });
     } else {
       const wallets = lsLoad<any[]>(LS.WALLETS, []);
       const idx = wallets.findIndex((w: any) => w.userId === userId);
@@ -250,9 +105,10 @@ class BackendService {
   }
 
   async getBinding(userId: string): Promise<WalletBinding | undefined> {
-    if (isUUID(userId)) {
+    const token = sessionToken();
+    if (isUUID(userId) && token) {
       try {
-        const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
+        const profile = await convex.query(convexApi.profiles.me, { sessionToken: token });
         if (!profile?.walletAddress) return undefined;
         return { userId, address: profile.walletAddress, chainId: 56, boundAt: '', isPrimary: true };
       } catch {
@@ -266,13 +122,14 @@ class BackendService {
   // --- Payments ---
 
   async initiatePayment(userId: string, courseId: string, method: PaymentMethod, amount: number): Promise<PaymentRecord> {
-    if (isUUID(userId)) {
+    const token = sessionToken();
+    if (isUUID(userId) && token) {
       try {
         const ref = method === 'fiat_paystack'
           ? `FINO-${Math.random().toString(36).substr(2, 6).toUpperCase()}`
           : undefined;
         const id = await convex.mutation(convexApi.payments.create, {
-          userId,
+          sessionToken: token,
           courseId: courseId as Id<'courses'>,
           amount,
           method,
@@ -309,27 +166,13 @@ class BackendService {
     return p;
   }
 
+  /**
+   * Server payments are confirmed by the server after it checks with the
+   * payment provider, never by the browser, so they stay pending here.
+   */
   async confirmPayment(paymentId: string, txHashOrRef: string): Promise<PaymentRecord> {
     if (!paymentId.startsWith('pay_')) {
-      try {
-          await convex.mutation(convexApi.payments.confirm, {
-          paymentId: paymentId as Id<'payments'>,
-          txHash: txHashOrRef,
-          reference: txHashOrRef,
-        });
-        return {
-          id: paymentId,
-          userId: '',
-          courseId: '',
-          method: 'fiat_paystack',
-          amount: 0,
-          status: 'confirmed',
-          txHash: txHashOrRef,
-          createdAt: new Date().toISOString(),
-        };
-      } catch (e) {
-        console.error('confirmPayment:', e);
-      }
+      return { id: paymentId, userId: '', courseId: '', method: 'fiat_paystack', amount: 0, status: 'pending', txHash: txHashOrRef, createdAt: new Date().toISOString() };
     }
     const payments = lsLoad<PaymentRecord[]>(LS.PAYMENTS, []);
     const p = payments.find(p => p.id === paymentId);
@@ -339,44 +182,27 @@ class BackendService {
       lsSave(LS.PAYMENTS, payments);
       return new Promise(resolve => setTimeout(() => resolve(p!), 800));
     }
-    return { id: paymentId, userId: '', courseId: '', method: 'fiat_paystack', amount: 0, status: 'confirmed', createdAt: '' };
-  }
-
-  async getPaymentForCourse(userId: string, courseId: string): Promise<PaymentRecord | undefined> {
-    if (isUUID(userId)) {
-      try {
-          const data = await convex.query(convexApi.payments.getByUserCourse, {
-          userId,
-          courseId: courseId as Id<'courses'>,
-        });
-        return data ? convexPaymentToUI(data) : undefined;
-      } catch {
-        return undefined;
-      }
-    }
-    const payments = lsLoad<PaymentRecord[]>(LS.PAYMENTS, []);
-    return payments.find(p => p.userId === userId && p.courseId === courseId && p.status === 'confirmed');
+    return { id: paymentId, userId: '', courseId: '', method: 'fiat_paystack', amount: 0, status: 'pending', createdAt: '' };
   }
 
   // --- Enrollments ---
 
   async enrollCourse(userId: string, courseId: string): Promise<void> {
-    if (!isUUID(userId)) return;
+    const token = sessionToken();
+    if (!isUUID(userId) || !token) return;
     try {
-      await convex.mutation(convexApi.enrollments.enroll, {
-        userId,
-        courseId: courseId as Id<'courses'>,
-      });
+      await convex.mutation(convexApi.enrollments.enroll, { sessionToken: token, courseId: courseId as Id<'courses'> });
     } catch (e) {
       console.error('enrollCourse:', e);
     }
   }
 
   async isEnrolled(userId: string, courseId: string): Promise<boolean> {
-    if (!isUUID(userId)) return false;
+    const token = sessionToken();
+    if (!isUUID(userId) || !token) return false;
     try {
       const enrollment = await convex.query(convexApi.enrollments.getEnrollment, {
-        userId,
+        sessionToken: token,
         courseId: courseId as Id<'courses'>,
       });
       return !!enrollment;
@@ -387,38 +213,21 @@ class BackendService {
 
   async getEnrollments(userId: string): Promise<Array<{ courseId: string; progress: number; course: Course | null }>> {
     if (!isUUID(userId)) return [];
+    const token = sessionToken() || undefined;
     try {
       const enrollments = await convex.query(convexApi.enrollments.getForUser, { userId });
-      const results = await Promise.all(
-        enrollments.map(async (e: any) => {
+      return await Promise.all(
+        enrollments.map(async e => {
           try {
-            const course = await convex.query(convexApi.courses.getById, { id: e.courseId });
-            return {
-              courseId: e.courseId as string,
-              progress: e.progress,
-              course: course ? convexCourseToUI(course) : null,
-            };
+            const course = await convex.query(convexApi.courses.getById, { id: e.courseId, sessionToken: token });
+            return { courseId: e.courseId as string, progress: e.progress, course: course ? convexCourseToUI(course) : null };
           } catch {
             return { courseId: e.courseId as string, progress: e.progress, course: null };
           }
-        })
+        }),
       );
-      return results;
     } catch {
       return [];
-    }
-  }
-
-  async markLessonComplete(userId: string, courseId: string, lessonId: string, _totalLessons: number): Promise<void> {
-    if (!isUUID(userId)) return;
-    try {
-      await convex.mutation(convexApi.enrollments.completeLesson, {
-        userId,
-        courseId: courseId as Id<'courses'>,
-        lessonId: lessonId as Id<'lessons'>,
-      });
-    } catch (e) {
-      console.error('markLessonComplete:', e);
     }
   }
 
@@ -438,39 +247,26 @@ class BackendService {
   }
 
   async requestMint(userId: string, courseId: string, walletAddress: string): Promise<CertificateNFT> {
-    if (isUUID(userId)) {
+    const token = sessionToken();
+    if (isUUID(userId) && token) {
       try {
-        // Find the cert for this user + course
         const existing = await convex.query(convexApi.certificates.getForUserCourse, {
           userId,
           courseId: courseId as Id<'courses'>,
         });
-        const certId = existing?._id;
-        if (certId) {
+        if (existing) {
           await convex.mutation(convexApi.certificates.startMinting, {
-            certificateId: certId,
+            sessionToken: token,
+            certificateId: existing._id,
             walletAddress,
           });
-          // Simulate mint after 5s
-          setTimeout(async () => {
-            try {
-              // No public confirmMinted — that's internal. Simulate locally.
-              const cert = await convex.query(convexApi.certificates.getForUserCourse, {
-                userId,
-                courseId: courseId as Id<'courses'>,
-              });
-              if (cert) {
-                // Use the internal mutation via backend — for now just leave as minting
-              }
-            } catch {}
-          }, 5000);
           return convexCertToUI({ ...existing, status: 'minting', walletAddress });
         }
       } catch (e) {
         console.error('requestMint:', e);
       }
     }
-    // Mock fallback
+    // Demo fallback for accounts without a server record.
     const cert: CertificateNFT = {
       id: `cert_${Math.random().toString(36).substr(2, 9)}`,
       userId, courseId, walletAddress, status: 'minting',
@@ -491,7 +287,7 @@ class BackendService {
     return cert;
   }
 
-  // --- Assignments & Submissions ---
+  // --- Assignments ---
 
   async getAssignment(courseId: string): Promise<{ id: string; title: string; description: string; dueDate: string | null } | null> {
     try {

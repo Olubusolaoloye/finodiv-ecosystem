@@ -5,11 +5,24 @@ export default defineSchema({
   // ── Auth accounts (email + hashed password) ────────────────────────────────
   authAccounts: defineTable({
     email: v.string(),         // always lowercased
-    passwordHash: v.string(),  // "salt:sha256hash"
+    passwordHash: v.string(),  // "scrypt$N$r$p$salt$hash" (older rows: "salt:sha256hash", upgraded at next login)
     userId: v.string(),        // stable UUID, foreign key into profiles
   })
     .index("by_email", ["email"])
     .index("by_userId", ["userId"]),
+
+  // ── Login sessions ─────────────────────────────────────────────────────────
+  // The client holds a random bearer token; only its SHA-256 is stored here.
+  // Every protected function resolves the caller from this table, never from
+  // a user id the client sends.
+  sessions: defineTable({
+    userId: v.string(),
+    tokenHash: v.string(),
+    expiresAt: v.number(),
+  })
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_userId", ["userId"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   // ── User profiles ──────────────────────────────────────────────────────────
   profiles: defineTable({

@@ -68,14 +68,13 @@ const CourseUpload: React.FC = () => {
   const save = async (publish: boolean) => {
     if (!session) return;
     setFailure('');
+    const sessionToken = session.token;
     try {
       setSaving('Creating the course');
-      const profile = await convex.query(convexApi.profiles.getByUserId, { userId: session.userId }).catch(() => null);
       const courseId = await convex.mutation(convexApi.courses.create, {
+        sessionToken,
         title: title.trim(),
         description: description.trim(),
-        instructorId: session.userId,
-        instructorName: profile?.name || session.email?.split('@')[0] || 'FINODIV educator',
         price: Number(price) || 0,
         category,
         level,
@@ -86,31 +85,32 @@ const CourseUpload: React.FC = () => {
       for (const [i, lesson] of lessons.entries()) {
         setSaving(`Adding lesson ${i + 1} of ${lessons.length}`);
         await convex.mutation(convexApi.courses.addLesson, {
+          sessionToken,
           courseId,
           title: lesson.title.trim(),
           content: lesson.content.trim() || undefined,
           videoUrl: lesson.videoUrl.trim() || undefined,
           durationMinutes: Number(lesson.minutes) || undefined,
           orderIndex: i,
-          xpReward: Math.max(0, Number(lesson.xp) || 0),
+          xpReward: Math.min(500, Math.max(0, Number(lesson.xp) || 0)),
         });
       }
 
       if (projectTitle.trim()) {
         setSaving('Adding the project');
         await convex.mutation(convexApi.submissions.createAssignment, {
+          sessionToken,
           courseId,
           title: projectTitle.trim(),
           description: projectBrief.trim(),
           dueDate: projectDue ? new Date(projectDue).getTime() : undefined,
           maxGrade: 100,
-          createdBy: session.userId,
         });
       }
 
       if (publish) {
         setSaving('Publishing');
-        await convex.mutation(convexApi.courses.publish, { id: courseId as Id<'courses'>, instructorId: session.userId });
+        await convex.mutation(convexApi.courses.publish, { sessionToken, id: courseId as Id<'courses'> });
       }
       setCreated({ id: courseId as string, published: publish });
     } catch (e) {
@@ -211,7 +211,7 @@ const CourseUpload: React.FC = () => {
                     <Input id={`l-min-${lesson.key}`} type="number" min="0" inputMode="numeric" value={lesson.minutes} onChange={e => updateLesson(lesson.key, { minutes: e.target.value })} />
                   </Field>
                   <Field label="XP" htmlFor={`l-xp-${lesson.key}`}>
-                    <Input id={`l-xp-${lesson.key}`} type="number" min="0" inputMode="numeric" value={lesson.xp} onChange={e => updateLesson(lesson.key, { xp: e.target.value })} />
+                    <Input id={`l-xp-${lesson.key}`} type="number" min="0" max="500" inputMode="numeric" value={lesson.xp} onChange={e => updateLesson(lesson.key, { xp: e.target.value })} />
                   </Field>
                   <Field label="Video link" htmlFor={`l-video-${lesson.key}`} optional className="sm:col-span-3">
                     <Input id={`l-video-${lesson.key}`} type="url" value={lesson.videoUrl} onChange={e => updateLesson(lesson.key, { videoUrl: e.target.value })} placeholder="https://youtu.be/…" />

@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { BookOpen, Briefcase, Compass, MessagesSquare, PlayCircle, Plus, ShieldCheck, Trophy, Users } from 'lucide-react';
 import { UserRole } from '../types';
 import { api } from '../services/backend';
-import { getSession } from '../services/session';
+import { getSession, sessionToken } from '../services/session';
 import { convex } from '../services/convex';
 import { api as convexApi } from '../convex/_generated/api';
 import { Badge, ButtonLink, Card, EmptyState, Progress, SectionHeader, Skeleton, Stat } from '../components/ds';
@@ -53,7 +53,7 @@ const LearnerDashboard: React.FC<{ userId: string; email: string }> = ({ userId,
       convex.query(convexApi.profiles.getByUserId, { userId }).catch(() => null),
       api.getEnrollments(userId),
       api.getCertificates(userId),
-      api.getUserApplications(userId),
+      api.getUserApplications(),
     ]).then(([profile, enrollments, certs, apps]) => {
       if (!alive) return;
       setData({
@@ -210,7 +210,7 @@ const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId
         convex.query(convexApi.jobs.listByEmployer, { postedBy: userId }).catch(() => []),
       ]);
       const withApps = await Promise.all(jobs.map(async job => {
-        const apps = await convex.query(convexApi.jobs.getApplicationsForJob, { jobId: job._id }).catch(() => []);
+        const apps = await convex.query(convexApi.jobs.getApplicationsForJob, { sessionToken: sessionToken(), jobId: job._id }).catch(() => []);
         return { ...job, _id: job._id as string, applications: apps.length, pending: apps.filter(a => a.status === 'pending').length };
       }));
       if (alive) setState({ name: profile?.name || email.split('@')[0] || '', jobs: withApps.sort((a, b) => b._creationTime - a._creationTime) });

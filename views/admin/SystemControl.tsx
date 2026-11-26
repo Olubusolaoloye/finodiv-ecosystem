@@ -1,15 +1,30 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { useQuery } from 'convex/react';
 import type { LucideIcon } from 'lucide-react';
 import { LogIn, UserPlus, Wrench } from 'lucide-react';
-import { SystemSettings } from '../../types';
 import { api as convexApi } from '../../convex/_generated/api';
-import { Button, Card, Field, Input, Notice, PageHeader, Textarea } from '../../components/ds';
+import { convex } from '../../services/convex';
+import { errorMessage } from '../../services/errors';
+import { sessionToken } from '../../services/session';
+import { Button, Card, Field, Input, Notice, PageHeader, Skeleton, Textarea } from '../../components/ds';
 
-interface Props {
-  settings: SystemSettings;
-  onUpdate: (s: SystemSettings) => void;
+interface Form {
+  maintenanceMode: boolean;
+  allowSignups: boolean;
+  allowLogins: boolean;
+  siteName: string;
+  supportEmail: string;
+  announcement: string;
 }
+
+const DEFAULTS: Form = {
+  maintenanceMode: false,
+  allowSignups: true,
+  allowLogins: true,
+  siteName: 'FINODIV',
+  supportEmail: 'devolufinodiv@gmail.com',
+  announcement: '',
+};
 
 const Switch: React.FC<{ id: string; checked: boolean; onChange: (next: boolean) => void; labelledBy: string; describedBy: string }> = ({
   id, checked, onChange, labelledBy, describedBy,
@@ -49,44 +64,61 @@ const SwitchRow: React.FC<{
   </li>
 );
 
-const SystemControl: React.FC<Props> = ({ settings, onUpdate }) => {
+const SystemControl: React.FC = () => {
   const server = useQuery(convexApi.settings.get);
-  const [local, setLocal] = useState<SystemSettings>(settings);
-  const [applied, setApplied] = useState(false);
-  const seeded = useRef(false);
+  const [form, setForm] = useState<Form | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
 
-  // Start from the values stored on the server, when there are any.
+  const stored: Form = server
+    ? {
+        maintenanceMode: server.maintenanceMode,
+        allowSignups: server.allowSignups,
+        allowLogins: server.allowLogins,
+        siteName: server.siteName,
+        supportEmail: server.supportEmail,
+        announcement: server.announcement ?? '',
+      }
+    : DEFAULTS;
+
+  // Start from what is saved on the server once it has loaded.
   useEffect(() => {
-    if (seeded.current || !server) return;
-    seeded.current = true;
-    setLocal({
-      maintenanceMode: server.maintenanceMode,
-      allowSignups: server.allowSignups,
-      allowLogins: server.allowLogins,
-      siteName: server.siteName,
-      supportEmail: server.supportEmail,
-      announcement: server.announcement ?? '',
-    });
+    if (server !== undefined && form === null) setForm(stored);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server]);
 
-  const patch = (p: Partial<SystemSettings>) => { setLocal(s => ({ ...s, ...p })); setApplied(false); };
+  const patch = (p: Partial<Form>) => { setForm(f => (f ? { ...f, ...p } : f)); setSaved(false); setError(''); };
+  const changed = !!form && JSON.stringify(form) !== JSON.stringify(stored);
 
-  const apply = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdate(local);
-    setApplied(true);
+    if (!form) return;
+    setSaving(true);
+    setError('');
+    try {
+      await convex.mutation(convexApi.settings.update, { sessionToken: sessionToken(), ...form });
+      setSaved(true);
+    } catch (err) {
+      setError(errorMessage(err, 'The settings were not saved. Try again.'));
+    }
+    setSaving(false);
   };
+
+  if (!form) {
+    return (
+      <div className="ui-page">
+        <PageHeader title="Platform settings" description="Access switches and the details people see across FINODIV." />
+        <div className="flex flex-col gap-4"><Skeleton className="h-52" style={{ borderRadius: 'var(--radius-lg)' }} /><Skeleton className="h-60" style={{ borderRadius: 'var(--radius-lg)' }} /></div>
+      </div>
+    );
+  }
 
   return (
     <div className="ui-page">
-      <PageHeader title="Platform settings" description="Access switches and the details people see across FINODIV." />
+      <PageHeader title="Platform settings" description="Access switches and the details people see across FINODIV. Changes apply to everyone as soon as you save." />
 
-      <Notice tone="warning" className="mb-8" title="These settings are not saved to the server yet">
-        Applying them changes this browser session only, so other people keep seeing the platform as it is.
-        Saving them for everyone needs a server action that checks the person is an admin.
-      </Notice>
-
-      <form onSubmit={apply} className="flex flex-col gap-8">
+      <form onSubmit={save} className="flex flex-col gap-8">
         <section aria-labelledby="access-heading">
           <h2 id="access-heading" className="mb-3" style={{ fontFamily: 'var(--font-sans)', fontSize: 17, fontWeight: 600 }}>Access</h2>
           <Card>
@@ -96,31 +128,31 @@ const SystemControl: React.FC<Props> = ({ settings, onUpdate }) => {
                 id="maintenance"
                 icon={Wrench}
                 title="Maintenance mode"
-                description="Shows a maintenance screen to everyone except admins."
-                status={local.maintenanceMode ? 'On' : 'Off'}
-                checked={local.maintenanceMode}
+                description="Shows a maintenance screen to everyone except admins. Admins can still log in."
+                status={form.maintenanceMode ? 'On' : 'Off'}
+                checked={form.maintenanceMode}
                 onChange={v => patch({ maintenanceMode: v })}
-                warn={local.maintenanceMode}
+                warn={form.maintenanceMode}
               />
               <SwitchRow
                 id="signups"
                 icon={UserPlus}
                 title="New sign-ups"
                 description="Lets new people create an account."
-                status={local.allowSignups ? 'Open' : 'Paused'}
-                checked={local.allowSignups}
+                status={form.allowSignups ? 'Open' : 'Paused'}
+                checked={form.allowSignups}
                 onChange={v => patch({ allowSignups: v })}
-                warn={!local.allowSignups}
+                warn={!form.allowSignups}
               />
               <SwitchRow
                 id="logins"
                 icon={LogIn}
                 title="Logins"
-                description="Lets existing members log in. People already logged in stay in until they log out."
-                status={local.allowLogins ? 'Open' : 'Locked'}
-                checked={local.allowLogins}
+                description="Lets members log in. Admins can always log in, and people already logged in stay in."
+                status={form.allowLogins ? 'Open' : 'Locked'}
+                checked={form.allowLogins}
                 onChange={v => patch({ allowLogins: v })}
-                warn={!local.allowLogins}
+                warn={!form.allowLogins}
               />
             </ul>
           </Card>
@@ -130,21 +162,23 @@ const SystemControl: React.FC<Props> = ({ settings, onUpdate }) => {
           <h2 id="details-heading" className="mb-3" style={{ fontFamily: 'var(--font-sans)', fontSize: 17, fontWeight: 600 }}>Details</h2>
           <Card className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
             <Field label="Platform name" htmlFor="site-name">
-              <Input id="site-name" value={local.siteName} onChange={e => patch({ siteName: e.target.value })} maxLength={60} />
+              <Input id="site-name" value={form.siteName} onChange={e => patch({ siteName: e.target.value })} maxLength={60} />
             </Field>
             <Field label="Support email" htmlFor="support-email">
-              <Input id="support-email" type="email" value={local.supportEmail} onChange={e => patch({ supportEmail: e.target.value })} autoComplete="off" />
+              <Input id="support-email" type="email" value={form.supportEmail} onChange={e => patch({ supportEmail: e.target.value })} autoComplete="off" />
             </Field>
-            <Field label="Announcement" htmlFor="announcement" optional hint="A short message for the top of every dashboard." className="sm:col-span-2">
-              <Textarea id="announcement" rows={2} value={local.announcement ?? ''} onChange={e => patch({ announcement: e.target.value })} maxLength={240} placeholder="Live Solidity Q&A this Friday at 6pm WAT" />
+            <Field label="Announcement" htmlFor="announcement" optional hint="Shown in a bar at the top of every signed-in page until each person dismisses it." className="sm:col-span-2">
+              <Textarea id="announcement" rows={2} value={form.announcement} onChange={e => patch({ announcement: e.target.value })} maxLength={240} placeholder="Live Solidity Q&A this Friday at 6pm WAT" />
             </Field>
           </Card>
         </section>
 
+        {error && <Notice tone="danger">{error}</Notice>}
+
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit">Apply to this session</Button>
-          <Button variant="ghost" onClick={() => { setLocal(settings); setApplied(false); }}>Reset</Button>
-          {applied && <span className="t-small" role="status" style={{ color: 'var(--color-success)' }}>Applied to this session.</span>}
+          <Button type="submit" loading={saving} disabled={!changed}>Save settings</Button>
+          <Button variant="ghost" onClick={() => { setForm(stored); setSaved(false); setError(''); }} disabled={!changed || saving}>Discard changes</Button>
+          {saved && !changed && <span className="t-small" role="status" style={{ color: 'var(--color-success)' }}>Saved.</span>}
         </div>
       </form>
     </div>

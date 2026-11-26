@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { UserRole } from '../types';
-import { getSession } from '../services/session';
+import { getSession, sessionToken } from '../services/session';
 import { convex } from '../services/convex';
 import { errorMessage } from '../services/errors';
 import { api } from '../convex/_generated/api';
@@ -166,10 +166,10 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   const [newColor, setNewColor] = useState(ROOM_COLORS[0]);
 
   const rooms = (useQuery(api.community.listRooms) ?? []) as ChatRoom[];
-  const conversations = (useQuery(api.messages.listConversations, session ? { userId: session.userId } : 'skip') ?? []) as Conversation[];
+  const conversations = (useQuery(api.messages.listConversations, session ? { sessionToken: session.token } : 'skip') ?? []) as Conversation[];
   const roomMessages = useQuery(api.community.listMessagesWithProfiles, activeRoom ? { roomId: activeRoom._id } : 'skip');
-  const dmMessages = useQuery(api.messages.listMessages, activeDmId && session ? { conversationId: activeDmId, userId: session.userId } : 'skip');
-  const memberIds = useQuery(api.community.getUserMemberships, session ? { userId: session.userId } : 'skip');
+  const dmMessages = useQuery(api.messages.listMessages, activeDmId && session ? { sessionToken: session.token, conversationId: activeDmId } : 'skip');
+  const memberIds = useQuery(api.community.getUserMemberships, session ? { sessionToken: session.token } : 'skip');
   const joined = new Set<string>((memberIds ?? []).map(String));
 
   const inDm = activeDmId !== null;
@@ -205,7 +205,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     if (!pendingWith) return;
     const jobId = searchParams.get('job');
     convex.mutation(api.messages.startConversation, {
-      userId: session.userId,
+      sessionToken: session.token,
       otherUserId: pendingWith,
       jobId: looksLikeId(jobId) ? (jobId as Id<'jobs'>) : undefined,
     })
@@ -219,7 +219,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   useEffect(() => {
     if (!activeDmId || !session || !dmMessages) return;
     if ((activeConvo?.unread ?? 0) > 0) {
-      convex.mutation(api.messages.markRead, { conversationId: activeDmId, userId: session.userId }).catch(() => {});
+      convex.mutation(api.messages.markRead, { sessionToken: session.token, conversationId: activeDmId }).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDmId, dmMessages?.length, activeConvo?.unread]);
@@ -239,7 +239,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     if (!currentUser) return;
     setJoiningId(String(room._id));
     try {
-      await convex.mutation(api.community.joinRoom, { roomId: room._id, userId: currentUser.id });
+      await convex.mutation(api.community.joinRoom, { sessionToken: sessionToken(), roomId: room._id });
       setActiveRoom(room);
     } catch (e) {
       notify(errorMessage(e, 'You could not join this room. Try again.'));
@@ -249,7 +249,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
 
   const leaveRoom = async (room: ChatRoom) => {
     if (!currentUser) return;
-    try { await convex.mutation(api.community.leaveRoom, { roomId: room._id, userId: currentUser.id }); }
+    try { await convex.mutation(api.community.leaveRoom, { sessionToken: sessionToken(), roomId: room._id }); }
     catch (e) { notify(errorMessage(e, 'You could not leave this room. Try again.')); }
   };
 
@@ -304,7 +304,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   };
 
   const upload = async (blob: Blob) => {
-    const url = await convex.mutation(api.community.generateUploadUrl, {});
+    const url = await convex.mutation(api.community.generateUploadUrl, { sessionToken: sessionToken() });
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
     if (!res.ok) throw new Error('Upload failed');
     return (await res.json()).storageId as Id<'_storage'>;
@@ -341,12 +341,12 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     try {
       if (activeDmId) {
         await convex.mutation(api.messages.send, {
-          conversationId: activeDmId, senderId: currentUser.id, content: text,
+          sessionToken: sessionToken(), conversationId: activeDmId, content: text,
           imageStorageId, audioStorageId, audioDuration,
         });
       } else if (activeRoom) {
         await convex.mutation(api.community.sendMessage, {
-          roomId: activeRoom._id, userId: currentUser.id, content: text,
+          sessionToken: sessionToken(), roomId: activeRoom._id, content: text,
           imageStorageId, audioStorageId, audioDuration,
         });
       }
@@ -364,9 +364,9 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     const slug = newName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '') + '-' + Date.now().toString(36);
     try {
       const roomId = await convex.mutation(api.community.createRoom, {
-        name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, createdBy: currentUser.id,
+        sessionToken: sessionToken(), name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor,
       });
-      await convex.mutation(api.community.joinRoom, { roomId, userId: currentUser.id });
+      await convex.mutation(api.community.joinRoom, { sessionToken: sessionToken(), roomId });
       setActiveRoom({ _id: roomId, name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, isActive: true });
       setShowCreate(false);
       setNewName(''); setNewDesc(''); setNewColor(ROOM_COLORS[0]);
@@ -634,13 +634,15 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                                       icon={Pin}
                                       label={msg.isPinned ? 'Unpin message' : 'Pin message'}
                                       style={{ width: 30, height: 30, color: msg.isPinned ? 'var(--color-accent)' : undefined }}
-                                      onClick={() => convex.mutation(api.community.pinMessage, { messageId: msg._id as Id<'communityMessages'>, isPinned: !msg.isPinned })}
+                                      onClick={() => convex.mutation(api.community.pinMessage, { sessionToken: sessionToken(), messageId: msg._id as Id<'communityMessages'>, isPinned: !msg.isPinned })
+                                        .catch(e => notify(errorMessage(e, 'The message was not pinned. Try again.')))}
                                     />
                                     <IconButton
                                       icon={Trash2}
                                       label="Delete message"
                                       style={{ width: 30, height: 30 }}
-                                      onClick={() => convex.mutation(api.community.deleteMessage, { messageId: msg._id as Id<'communityMessages'> })}
+                                      onClick={() => convex.mutation(api.community.deleteMessage, { sessionToken: sessionToken(), messageId: msg._id as Id<'communityMessages'> })
+                                        .catch(e => notify(errorMessage(e, 'The message was not deleted. Try again.')))}
                                     />
                                   </div>
                                 )}

@@ -1,5 +1,6 @@
-import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { ConvexError, v } from "convex/values";
+import { internalMutation, mutation, query } from "./_generated/server";
+import { NOT_FOUND, getViewer, requireViewer } from "./lib/auth";
 
 const paymentFields = {
   _id: v.id("payments"),
@@ -19,51 +20,67 @@ const paymentFields = {
 
 // ── Queries ───────────────────────────────────────────────────────────────────
 
+/** The signed-in person's confirmed payment for a course, if any. */
 export const getByUserCourse = query({
-  args: { userId: v.string(), courseId: v.id("courses") },
+  args: { sessionToken: v.string(), courseId: v.id("courses") },
   returns: v.union(v.null(), v.object(paymentFields)),
-  handler: async (ctx, { userId, courseId }) => {
-    return await ctx.db
+  handler: async (ctx, { sessionToken, courseId }) => {
+    const viewer = await getViewer(ctx, sessionToken);
+    if (!viewer) return null;
+    const payments = await ctx.db
       .query("payments")
-      .withIndex("by_userId_courseId", (q) =>
-        q.eq("userId", userId).eq("courseId", courseId),
-      )
-      .filter((q) => q.eq(q.field("status"), "confirmed"))
-      .first();
+      .withIndex("by_userId_courseId", (q) => q.eq("userId", viewer.userId).eq("courseId", courseId))
+      .take(50);
+    return payments.find((p) => p.status === "confirmed") ?? null;
   },
 });
 
+/** The signed-in person's payments. */
 export const getByUser = query({
-  args: { userId: v.string() },
+  args: { sessionToken: v.string() },
   returns: v.array(v.object(paymentFields)),
-  handler: async (ctx, { userId }) => {
+  handler: async (ctx, { sessionToken }) => {
+    const viewer = await getViewer(ctx, sessionToken);
+    if (!viewer) return [];
     return await ctx.db
       .query("payments")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .collect();
+      .withIndex("by_userId", (q) => q.eq("userId", viewer.userId))
+      .take(200);
   },
 });
 
 // ── Mutations ─────────────────────────────────────────────────────────────────
 
+/** Records a pending payment for the signed-in person. */
 export const create = mutation({
   args: {
-    userId: v.string(),
+    sessionToken: v.string(),
     courseId: v.id("courses"),
     amount: v.number(),
     method: v.union(v.literal("crypto_usdt"), v.literal("fiat_paystack")),
     reference: v.optional(v.string()),
   },
   returns: v.id("payments"),
-  handler: async (ctx, args) => {
+  handler: async (ctx, { sessionToken, courseId, amount, method, reference }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
+    if (!(await ctx.db.get(courseId))) throw new ConvexError(NOT_FOUND);
+    if (!Number.isFinite(amount) || amount < 0) throw new ConvexError("That amount is not valid.");
     return await ctx.db.insert("payments", {
-      ...args,
+      userId: viewer.userId,
+      courseId,
+      amount,
+      method,
+      reference: reference?.trim().slice(0, 100) || undefined,
       status: "pending",
     });
   },
 });
 
-export const confirm = mutation({
+/**
+ * Marks a payment as paid. Internal only: a payment must be confirmed by the
+ * server after checking with Paystack or the blockchain, never by the browser.
+ */
+export const confirm = internalMutation({
   args: {
     paymentId: v.id("payments"),
     txHash: v.optional(v.string()),
@@ -71,10 +88,11 @@ export const confirm = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { paymentId, txHash, reference }) => {
-    const patch: Record<string, unknown> = { status: "confirmed" };
-    if (txHash !== undefined) patch.txHash = txHash;
-    if (reference !== undefined) patch.reference = reference;
-    await ctx.db.patch(paymentId, patch as any);
+    await ctx.db.patch(paymentId, {
+      status: "confirmed",
+      ...(txHash !== undefined && { txHash }),
+      ...(reference !== undefined && { reference }),
+    });
     return null;
   },
 });

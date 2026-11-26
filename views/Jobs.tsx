@@ -45,7 +45,7 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
   const [tab, setTab] = useState<'mine' | 'browse'>(canPost ? 'mine' : 'browse');
 
   const active = useQuery(convexApi.jobs.listActive, {});
-  const myApplications = useQuery(convexApi.jobs.getApplicationsForUser, userId && !canPost ? { userId } : 'skip');
+  const myApplications = useQuery(convexApi.jobs.getApplicationsForUser, session && !canPost ? { sessionToken: session.token } : 'skip');
   const jobs = useMemo(() => (active ? ([...active] as Job[]).sort((a, b) => b._creationTime - a._creationTime) : null), [active]);
   const applied = useMemo(() => new Set((myApplications ?? []).map(a => a.jobId as string)), [myApplications]);
 
@@ -88,7 +88,7 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
     setApplying(true);
     setApplyError('');
     try {
-      await convex.mutation(convexApi.jobs.applyToJob, { jobId: viewing._id, userId, coverLetter: coverLetter.trim() || undefined });
+      await convex.mutation(convexApi.jobs.applyToJob, { sessionToken: session!.token, jobId: viewing._id, coverLetter: coverLetter.trim() || undefined });
       setJustApplied(true);
     } catch (e) {
       setApplyError(errorMessage(e, 'Your application was not sent. Try again.'));
@@ -112,6 +112,7 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
     setSaving(true);
     try {
       await convex.mutation(convexApi.jobs.createJob, {
+        sessionToken: session!.token,
         title: form.title.trim(),
         company: form.company.trim(),
         location: form.location.trim(),
@@ -119,7 +120,6 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
         salaryRange: form.salaryRange.trim() || undefined,
         description: form.description.trim(),
         skills: form.skills.split(',').map(s => s.trim()).filter(Boolean),
-        postedBy: userId,
         deadline: form.deadline ? new Date(form.deadline).getTime() : undefined,
       });
       setPosted(form.title.trim());

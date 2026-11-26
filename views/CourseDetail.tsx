@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { ArrowLeft, Award, BarChart3, BookOpen, ClipboardList, Clock, MessagesSquare, PlayCircle, SendHorizonal, Trophy, UserRound } from 'lucide-react';
 import { api } from '../services/backend';
-import { getSession } from '../services/session';
+import { getSession, sessionToken } from '../services/session';
 import { convex } from '../services/convex';
 import { errorMessage } from '../services/errors';
 import { api as convexApi } from '../convex/_generated/api';
@@ -46,7 +46,7 @@ const AssignmentCard: React.FC<{ assignment: AssignmentRow; submission?: MySubmi
       await convex.mutation(convexApi.submissions.submit, {
         assignmentId: assignment._id,
         courseId: courseId as Id<'courses'>,
-        userId,
+        sessionToken: sessionToken(),
         content: text.trim(),
       });
       setText('');
@@ -120,7 +120,7 @@ const CourseDetail: React.FC = () => {
     convexApi.submissions.listAssignmentsByCourse,
     realCourse ? { courseId: courseId as Id<'courses'> } : 'skip',
   );
-  const mine = useQuery(convexApi.submissions.listByUser, userId && enrolled && realCourse ? { userId } : 'skip');
+  const mine = useQuery(convexApi.submissions.listByUser, userId && enrolled && realCourse ? { sessionToken: sessionToken() } : 'skip');
 
   useEffect(() => {
     let alive = true;

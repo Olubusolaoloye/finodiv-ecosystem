@@ -8,6 +8,7 @@ import { UserRole, WalletBinding } from '../types';
 import { api } from '../services/backend';
 import { convex } from '../services/convex';
 import { errorMessage } from '../services/errors';
+import { sessionToken } from '../services/session';
 import { api as convexApi } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { Avatar, Badge, Button, ButtonAnchor, Card, Field, IconButton, Input, Notice, PageHeader, Spinner, Textarea } from '../components/ds';
@@ -84,7 +85,7 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
 
   useEffect(() => {
     api.getBinding(userId).then(b => { if (b) setBinding(b); });
-    convex.query(convexApi.profiles.getByUserId, { userId }).then(profile => {
+    convex.query(convexApi.profiles.me, { sessionToken: sessionToken() }).then(profile => {
       if (!profile) return;
       setName(profile.name || '');
       setTitle(profile.title || '');
@@ -102,7 +103,7 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     setError('');
     try {
       await convex.mutation(convexApi.profiles.updateProfile, {
-        userId,
+        sessionToken: sessionToken(),
         name: name.trim(),
         title: title.trim(),
         bio: bio.trim(),
@@ -127,11 +128,11 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     if (file.size > MAX_AVATAR_BYTES) { setAvatarError('Choose an image under 5 MB.'); return; }
     setUploading(true);
     try {
-      const uploadUrl = await convex.mutation(convexApi.profiles.generateAvatarUploadUrl, {});
+      const uploadUrl = await convex.mutation(convexApi.profiles.generateAvatarUploadUrl, { sessionToken: sessionToken() });
       const res = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
       if (!res.ok) throw new Error('Upload failed');
       const { storageId } = (await res.json()) as { storageId: Id<'_storage'> };
-      const url = await convex.mutation(convexApi.profiles.setAvatar, { userId, storageId });
+      const url = await convex.mutation(convexApi.profiles.setAvatar, { sessionToken: sessionToken(), storageId });
       setAvatarUrl(url);
       onProfileUpdated?.();
     } catch (err) {
@@ -148,9 +149,9 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     if (newPw !== confirmPw) { setPwMessage({ ok: false, text: 'The new passwords do not match.' }); return; }
     setChangingPw(true);
     try {
-      const result = await convex.action(convexApi.authActions.changePassword, { userId, currentPassword: currentPw, newPassword: newPw });
+      const result = await convex.action(convexApi.authActions.changePassword, { sessionToken: sessionToken(), currentPassword: currentPw, newPassword: newPw });
       if (result.ok) {
-        setPwMessage({ ok: true, text: 'Password changed. Use it the next time you log in.' });
+        setPwMessage({ ok: true, text: 'Password changed. Any other devices using your account have been logged out.' });
         setCurrentPw(''); setNewPw(''); setConfirmPw('');
       } else {
         setPwMessage({ ok: false, text: result.error ?? 'Your password was not changed. Try again.' });
@@ -161,13 +162,18 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     setChangingPw(false);
   };
 
+  const [walletError, setWalletError] = useState('');
+
   const bindWallet = async () => {
     if (!walletAddress) return;
     setIsBinding(true);
+    setWalletError('');
     try {
       await api.generateBindingNonce(userId);
       setBinding(await api.bindWallet(userId, walletAddress, 'sig_verify'));
       onBindWallet();
+    } catch (err) {
+      setWalletError(errorMessage(err, 'Your wallet was not linked. Try again.'));
     } finally {
       setIsBinding(false);
     }
@@ -292,6 +298,7 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
             <Button size="sm" variant="secondary" icon={Wallet} onClick={onBindWallet}>Connect wallet</Button>
           )}
         </Card>
+        {walletError && <Notice tone="danger" className="mt-4">{walletError}</Notice>}
       </Section>
 
       <Section title="Account" description="How you sign in to FINODIV.">

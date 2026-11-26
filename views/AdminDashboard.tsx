@@ -3,15 +3,16 @@ import { Link } from 'react-router-dom';
 import type { FunctionReturnType } from 'convex/server';
 import { BookOpen, CircleAlert, CircleCheck, Download, RefreshCw } from 'lucide-react';
 import { convex } from '../services/convex';
+import { sessionToken } from '../services/session';
 import { api as convexApi } from '../convex/_generated/api';
 import { Avatar, Button, ButtonLink, Card, EmptyState, Notice, PageHeader, SectionHeader, Skeleton, Stat } from '../components/ds';
 import { formatDate, plural, relativeTime } from '../lib/format';
 
-type Account = FunctionReturnType<typeof convexApi.profiles.getLeaderboard>[number];
+type Account = FunctionReturnType<typeof convexApi.profiles.listAccounts>[number];
 type PublishedCourse = FunctionReturnType<typeof convexApi.courses.listPublished>[number];
 
 // The server returns at most this many accounts, ordered by XP.
-const ACCOUNT_CAP = 100;
+const ACCOUNT_CAP = 500;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 const ROLE_GROUPS: Array<{ label: string; roles: string[] }> = [
@@ -62,7 +63,7 @@ const AdminDashboard: React.FC = () => {
     setRefreshing(true);
     const started = performance.now();
     const [accounts, courses, jobs, rooms] = await Promise.allSettled([
-      convex.query(convexApi.profiles.getLeaderboard, { limit: ACCOUNT_CAP }),
+      convex.query(convexApi.profiles.listAccounts, { sessionToken: sessionToken(), limit: ACCOUNT_CAP }),
       convex.query(convexApi.courses.listPublished, { limit: 100 }),
       convex.query(convexApi.jobs.listActive, { limit: 100 }),
       convex.query(convexApi.community.listRooms, {}),

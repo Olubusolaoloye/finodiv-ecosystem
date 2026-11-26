@@ -12,7 +12,7 @@ import { plural } from '../../lib/format';
 
 const EducatorDashboard: React.FC<{ submissionsView?: boolean }> = ({ submissionsView }) => {
   const session = getSession();
-  const data = useQuery(api.submissions.instructorCourses, session ? { instructorId: session.userId } : 'skip');
+  const data = useQuery(api.submissions.instructorCourses, session ? { sessionToken: session.token } : 'skip');
   const [publishing, setPublishing] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -30,7 +30,7 @@ const EducatorDashboard: React.FC<{ submissionsView?: boolean }> = ({ submission
     setPublishing(id);
     setError('');
     try {
-      await convex.mutation(api.courses.publish, { id, instructorId: session.userId });
+      await convex.mutation(api.courses.publish, { sessionToken: session.token, id });
     } catch (e) {
       setError(errorMessage(e, 'The course could not be published. Try again.'));
     }

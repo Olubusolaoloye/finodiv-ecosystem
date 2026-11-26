@@ -1,11 +1,13 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import type { QueryCtx } from "./_generated/server";
 import {
   getOrCreateConversation,
   isParticipant,
   postDirectMessage,
 } from "./lib/conversations";
 import { publicProfileSummary } from "./lib/profileHelpers";
+import { getViewer, requireViewer } from "./lib/auth";
 
 const conversationSummary = v.object({
   _id: v.id("conversations"),
@@ -20,27 +22,33 @@ const conversationSummary = v.object({
   unread: v.number(),
 });
 
+async function recentConversations(ctx: QueryCtx, userId: string, limit: number) {
+  const [asA, asB] = await Promise.all([
+    ctx.db
+      .query("conversations")
+      .withIndex("by_userA_lastMessageAt", (q) => q.eq("userA", userId))
+      .order("desc")
+      .take(limit),
+    ctx.db
+      .query("conversations")
+      .withIndex("by_userB_lastMessageAt", (q) => q.eq("userB", userId))
+      .order("desc")
+      .take(limit),
+  ]);
+  return [...asA, ...asB].sort((a, b) => b.lastMessageAt - a.lastMessageAt).slice(0, limit);
+}
+
 // ── Queries ───────────────────────────────────────────────────────────────────
 
+/** The signed-in person's conversations, newest first. */
 export const listConversations = query({
-  args: { userId: v.string() },
+  args: { sessionToken: v.string() },
   returns: v.array(conversationSummary),
-  handler: async (ctx, { userId }) => {
-    const [asA, asB] = await Promise.all([
-      ctx.db
-        .query("conversations")
-        .withIndex("by_userA_lastMessageAt", (q) => q.eq("userA", userId))
-        .order("desc")
-        .take(50),
-      ctx.db
-        .query("conversations")
-        .withIndex("by_userB_lastMessageAt", (q) => q.eq("userB", userId))
-        .order("desc")
-        .take(50),
-    ]);
-    const convos = [...asA, ...asB]
-      .sort((a, b) => b.lastMessageAt - a.lastMessageAt)
-      .slice(0, 50);
+  handler: async (ctx, { sessionToken }) => {
+    const viewer = await getViewer(ctx, sessionToken);
+    if (!viewer) return [];
+    const userId = viewer.userId;
+    const convos = await recentConversations(ctx, userId, 50);
 
     return await Promise.all(
       convos.map(async (c) => {
@@ -53,7 +61,7 @@ export const listConversations = query({
           otherName: other.name,
           otherRole: other.role,
           otherAvatar: other.avatarUrl,
-          jobTitle: job ? `${job.title} · ${job.company}` : undefined,
+          jobTitle: job ? `${job.title} at ${job.company}` : undefined,
           lastMessageAt: c.lastMessageAt,
           lastMessagePreview: c.lastMessagePreview,
           lastSenderId: c.lastSenderId,
@@ -65,30 +73,19 @@ export const listConversations = query({
 });
 
 export const unreadTotal = query({
-  args: { userId: v.string() },
+  args: { sessionToken: v.string() },
   returns: v.number(),
-  handler: async (ctx, { userId }) => {
-    const [asA, asB] = await Promise.all([
-      ctx.db
-        .query("conversations")
-        .withIndex("by_userA_lastMessageAt", (q) => q.eq("userA", userId))
-        .order("desc")
-        .take(100),
-      ctx.db
-        .query("conversations")
-        .withIndex("by_userB_lastMessageAt", (q) => q.eq("userB", userId))
-        .order("desc")
-        .take(100),
-    ]);
-    return (
-      asA.reduce((sum, c) => sum + c.unreadA, 0) +
-      asB.reduce((sum, c) => sum + c.unreadB, 0)
-    );
+  handler: async (ctx, { sessionToken }) => {
+    const viewer = await getViewer(ctx, sessionToken);
+    if (!viewer) return 0;
+    const convos = await recentConversations(ctx, viewer.userId, 100);
+    return convos.reduce((sum, c) => sum + (c.userA === viewer.userId ? c.unreadA : c.unreadB), 0);
   },
 });
 
+/** Messages in a conversation the signed-in person is part of. */
 export const listMessages = query({
-  args: { conversationId: v.id("conversations"), userId: v.string() },
+  args: { sessionToken: v.string(), conversationId: v.id("conversations") },
   returns: v.array(
     v.object({
       _id: v.id("directMessages"),
@@ -103,9 +100,10 @@ export const listMessages = query({
       userAvatar: v.optional(v.string()),
     }),
   ),
-  handler: async (ctx, { conversationId, userId }) => {
+  handler: async (ctx, { sessionToken, conversationId }) => {
+    const viewer = await getViewer(ctx, sessionToken);
     const convo = await ctx.db.get(conversationId);
-    if (!convo || !isParticipant(convo, userId)) return [];
+    if (!viewer || !convo || !isParticipant(convo, viewer.userId)) return [];
 
     const recent = await ctx.db
       .query("directMessages")
@@ -144,47 +142,55 @@ export const listMessages = query({
 
 // ── Mutations ─────────────────────────────────────────────────────────────────
 
+/** Opens (or reopens) a 1:1 conversation between the signed-in person and someone else. */
 export const startConversation = mutation({
   args: {
-    userId: v.string(),
+    sessionToken: v.string(),
     otherUserId: v.string(),
     jobId: v.optional(v.id("jobs")),
   },
   returns: v.id("conversations"),
-  handler: async (ctx, { userId, otherUserId, jobId }) => {
+  handler: async (ctx, { sessionToken, otherUserId, jobId }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
     const other = await ctx.db
       .query("profiles")
       .withIndex("by_userId", (q) => q.eq("userId", otherUserId))
       .unique();
-    if (!other) throw new ConvexError("User not found");
-    return await getOrCreateConversation(ctx, userId, otherUserId, jobId);
+    if (!other || other.status !== "active") throw new ConvexError("User not found");
+    // Only link a job that exists and involves one of the two people.
+    const job = jobId ? await ctx.db.get(jobId) : null;
+    const linkedJob = job && (job.postedBy === viewer.userId || job.postedBy === otherUserId) ? job._id : undefined;
+    return await getOrCreateConversation(ctx, viewer.userId, otherUserId, linkedJob);
   },
 });
 
 export const send = mutation({
   args: {
+    sessionToken: v.string(),
     conversationId: v.id("conversations"),
-    senderId: v.string(),
     content: v.string(),
     imageStorageId: v.optional(v.id("_storage")),
     audioStorageId: v.optional(v.id("_storage")),
     audioDuration: v.optional(v.number()),
   },
   returns: v.id("directMessages"),
-  handler: async (ctx, { conversationId, senderId, ...message }) => {
-    return await postDirectMessage(ctx, conversationId, senderId, message);
+  handler: async (ctx, { sessionToken, conversationId, ...message }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
+    // postDirectMessage checks the sender is part of the conversation.
+    return await postDirectMessage(ctx, conversationId, viewer.userId, message);
   },
 });
 
 export const markRead = mutation({
-  args: { conversationId: v.id("conversations"), userId: v.string() },
+  args: { sessionToken: v.string(), conversationId: v.id("conversations") },
   returns: v.null(),
-  handler: async (ctx, { conversationId, userId }) => {
+  handler: async (ctx, { sessionToken, conversationId }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
     const convo = await ctx.db.get(conversationId);
-    if (!convo || !isParticipant(convo, userId)) return null;
-    if (convo.userA === userId && convo.unreadA > 0) {
+    if (!convo || !isParticipant(convo, viewer.userId)) return null;
+    if (convo.userA === viewer.userId && convo.unreadA > 0) {
       await ctx.db.patch(conversationId, { unreadA: 0 });
-    } else if (convo.userB === userId && convo.unreadB > 0) {
+    } else if (convo.userB === viewer.userId && convo.unreadB > 0) {
       await ctx.db.patch(conversationId, { unreadB: 0 });
     }
     return null;

@@ -9,8 +9,8 @@ import { Button, ButtonAnchor, Field, Input, Notice, Segmented } from '../compon
 import { mailto, SUPPORT_EMAIL } from '../lib/site';
 
 interface LoginProps {
-  onWalletLogin: (address: string, role: UserRole) => void;
-  onLoginSuccess?: (userId: string, email: string) => Promise<void>;
+  onWalletLogin?: (address: string, role: UserRole) => void;
+  onLoginSuccess?: (userId: string, email: string, sessionToken: string) => Promise<void>;
 }
 
 type Mode = 'signin' | 'signup';
@@ -124,14 +124,13 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
       const result = mode === 'signin'
         ? await convex.action(api.authActions.signIn, { email: normalisedEmail, password })
         : await convex.action(api.authActions.signUp, { email: normalisedEmail, password, name: name.trim(), role });
-      if (result.error || !result.userId) {
+      if (result.error || !result.userId || !result.sessionToken) {
         setServerError(result.error ?? (mode === 'signin' ? 'We could not sign you in. Check your email and password and try again.' : 'We could not create your account. Try again in a moment.'));
       } else {
-        const resultEmail = 'email' in result && typeof result.email === 'string' ? result.email : normalisedEmail;
-        await onLoginSuccess?.(result.userId, resultEmail);
+        await onLoginSuccess?.(result.userId, result.email ?? normalisedEmail, result.sessionToken);
       }
-    } catch (err: any) {
-      setServerError(err?.message ?? 'We could not reach FINODIV. Check your connection and try again.');
+    } catch {
+      setServerError('We could not reach FINODIV. Check your connection and try again.');
     } finally {
       setLoading(false);
     }

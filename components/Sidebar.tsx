@@ -7,6 +7,7 @@ import {
   MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, SlidersHorizontal, Sun, Upload, Users,
 } from 'lucide-react';
 import { api } from '../convex/_generated/api';
+import { sessionToken } from '../services/session';
 import { UserRole } from '../types';
 import Logo, { Wordmark } from './Logo';
 import ErrorBoundary from './ErrorBoundary';
@@ -199,8 +200,8 @@ const Sidebar: React.FC<SidebarProps> = ({
   );
 };
 
-const UnreadCount: React.FC<{ userId: string; variant: 'dot' | 'count' }> = ({ userId, variant }) => {
-  const unread = useQuery(api.messages.unreadTotal, { userId }) ?? 0;
+const UnreadCount: React.FC<{ token: string; variant: 'dot' | 'count' }> = ({ token, variant }) => {
+  const unread = useQuery(api.messages.unreadTotal, { sessionToken: token }) ?? 0;
   if (unread <= 0) return null;
   const label = `${unread} unread message${unread === 1 ? '' : 's'}`;
   return variant === 'dot'
@@ -209,11 +210,13 @@ const UnreadCount: React.FC<{ userId: string; variant: 'dot' | 'count' }> = ({ u
 };
 
 // The unread badge is decorative: if the query fails, hide it rather than take down the layout.
-const Unread: React.FC<{ userId?: string | null; variant: 'dot' | 'count' }> = ({ userId, variant }) =>
-  userId ? (
+const Unread: React.FC<{ userId?: string | null; variant: 'dot' | 'count' }> = ({ userId, variant }) => {
+  const token = sessionToken();
+  return userId && token ? (
     <ErrorBoundary fallback={null}>
-      <UnreadCount userId={userId} variant={variant} />
+      <UnreadCount token={token} variant={variant} />
     </ErrorBoundary>
   ) : null;
+};
 
 export default Sidebar;

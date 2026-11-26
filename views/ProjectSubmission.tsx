@@ -42,7 +42,7 @@ const ProjectSubmission: React.FC = () => {
     (async () => {
       const [enrollments, mine] = await Promise.all([
         api.getEnrollments(session.userId),
-        convex.query(convexApi.submissions.listByUser, { userId: session.userId }).catch(() => []),
+        convex.query(convexApi.submissions.listByUser, { sessionToken: session.token }).catch(() => []),
       ]);
       const perCourse = await Promise.all(enrollments.filter(e => isConvexId(e.courseId)).map(async e => {
         const assignments = await convex.query(convexApi.submissions.listAssignmentsByCourse, { courseId: e.courseId as Id<'courses'> }).catch(() => []);

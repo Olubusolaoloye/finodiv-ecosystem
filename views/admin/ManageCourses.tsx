@@ -5,6 +5,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { BookOpen, ExternalLink, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { convex } from '../../services/convex';
 import { errorMessage } from '../../services/errors';
+import { sessionToken } from '../../services/session';
 import { api as convexApi } from '../../convex/_generated/api';
 import {
   Badge, Button, ButtonLink, Card, Dialog, EmptyState, Field, IconButton, Input, Notice, PageHeader, Select, Skeleton, Textarea,
@@ -70,6 +71,7 @@ const ManageCourses: React.FC = () => {
     setEditError('');
     try {
       await convex.mutation(convexApi.courses.update, {
+        sessionToken: sessionToken(),
         id: editing._id,
         title: draft.title.trim(),
         description: draft.description.trim(),
@@ -91,7 +93,7 @@ const ManageCourses: React.FC = () => {
     setRemoving(true);
     setDeleteError('');
     try {
-      await convex.mutation(convexApi.courses.deleteById, { id: deleting._id });
+      await convex.mutation(convexApi.courses.deleteById, { sessionToken: sessionToken(), id: deleting._id });
       setToast(`Deleted "${deleting.title}".`);
       setDeleting(null);
     } catch (err) {

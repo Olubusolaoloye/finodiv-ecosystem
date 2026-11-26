@@ -54,7 +54,7 @@ const ViewSubmissions: React.FC = () => {
   const session = getSession();
   const gradebook = useQuery(
     api.submissions.courseGradebook,
-    courseId && session ? { courseId: courseId as Id<'courses'>, instructorId: session.userId } : 'skip',
+    courseId && session ? { sessionToken: session.token, courseId: courseId as Id<'courses'> } : 'skip',
   );
 
   const [view, setView] = useState<'assignment' | 'student'>('assignment');
@@ -101,8 +101,8 @@ const ViewSubmissions: React.FC = () => {
     setSaving('grade');
     try {
       await convex.mutation(api.submissions.grade, {
+        sessionToken: session.token,
         submissionId: target.submission._id,
-        graderId: session.userId,
         grade: value,
         feedback: feedback.trim() || undefined,
       });
@@ -114,10 +114,10 @@ const ViewSubmissions: React.FC = () => {
   };
 
   const returnForChanges = async () => {
-    if (!target) return;
+    if (!target || !session) return;
     setSaving('return');
     try {
-      await convex.mutation(api.submissions.returnToStudent, { submissionId: target.submission._id });
+      await convex.mutation(api.submissions.returnToStudent, { sessionToken: session.token, submissionId: target.submission._id });
       setTarget(null);
     } catch (e) {
       setGradeError(errorMessage(e, 'The submission was not returned. Try again.'));
@@ -136,12 +136,12 @@ const ViewSubmissions: React.FC = () => {
     setCreating(true);
     try {
       await convex.mutation(api.submissions.createAssignment, {
+        sessionToken: session.token,
         courseId: courseId as Id<'courses'>,
         title: newTitle.trim(),
         description: newDesc.trim(),
         dueDate: newDue ? new Date(newDue).getTime() : undefined,
         maxGrade: max,
-        createdBy: session.userId,
       });
       setNewTitle(''); setNewDesc(''); setNewDue(''); setNewMax('100');
       closeNew();

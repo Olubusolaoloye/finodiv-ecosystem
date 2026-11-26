@@ -1,5 +1,6 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { NOT_ALLOWED, NOT_FOUND, requireViewer } from "./lib/auth";
 
 const certFields = {
   _id: v.id("certificates"),
@@ -18,6 +19,7 @@ const certFields = {
 };
 
 // ── Queries ───────────────────────────────────────────────────────────────────
+// Certificates are public credentials: profiles show them and employers verify them.
 
 export const getForUser = query({
   args: { userId: v.string() },
@@ -26,7 +28,7 @@ export const getForUser = query({
     return await ctx.db
       .query("certificates")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .collect();
+      .take(200);
   },
 });
 
@@ -66,17 +68,22 @@ export const issue = internalMutation({
   },
 });
 
+/** The certificate's owner asks for it to be minted to their wallet. */
 export const startMinting = mutation({
   args: {
+    sessionToken: v.string(),
     certificateId: v.id("certificates"),
     walletAddress: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, { certificateId, walletAddress }) => {
-    await ctx.db.patch(certificateId, {
-      status: "minting",
-      walletAddress,
-    });
+  handler: async (ctx, { sessionToken, certificateId, walletAddress }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
+    const cert = await ctx.db.get(certificateId);
+    if (!cert) throw new ConvexError(NOT_FOUND);
+    if (cert.userId !== viewer.userId) throw new ConvexError(NOT_ALLOWED);
+    if (cert.status !== "unclaimed") throw new ConvexError("This certificate is already being minted.");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(walletAddress)) throw new ConvexError("That is not a valid wallet address.");
+    await ctx.db.patch(certificateId, { status: "minting", walletAddress });
     return null;
   },
 });

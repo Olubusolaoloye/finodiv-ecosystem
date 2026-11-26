@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { HashRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
-import { UserRole, SystemSettings } from './types';
+import { useQuery } from 'convex/react';
+import { Megaphone, Wrench, X } from 'lucide-react';
+import { UserRole } from './types';
 import { convex } from './services/convex';
+import { clearSession, getSession, saveSession } from './services/session';
+import type { Session } from './services/session';
 import { api as convexApi } from './convex/_generated/api';
 
 import LandingPage from './views/LandingPage';
@@ -35,11 +39,10 @@ import Sidebar from './components/Sidebar';
 import Footer from './components/marketing/Footer';
 import { PageErrorBoundary } from './components/ErrorBoundary';
 import { Wordmark } from './components/Logo';
-import { Avatar, Button, Spinner } from './components/ds';
-import { Wrench } from 'lucide-react';
+import { Avatar, Button, IconButton, Spinner } from './components/ds';
 
-const SESSION_KEY = 'finodiv_session';
 const WALLET_KEY = 'finodiv_session_wallet';
+const ANNOUNCEMENT_KEY = 'finodiv_dismissed_announcement';
 const MOBILE_QUERY = '(max-width: 767px)';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
@@ -54,16 +57,47 @@ const ScrollReset: React.FC<{ target?: React.RefObject<HTMLElement | null> }> = 
   return null;
 };
 
-const App: React.FC = () => {
-  const [role, setRole] = useState<UserRole>(UserRole.GUEST);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [authEmail, setAuthEmail] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState<string | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [walletAddress, setWalletAddress] = useState<string | null>(
-    () => localStorage.getItem(WALLET_KEY)
+const FullScreen: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center" style={{ background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}>
+    {children}
+  </div>
+);
+
+const MaintenanceScreen: React.FC = () => (
+  <FullScreen>
+    <span className="mb-6 inline-flex h-14 w-14 items-center justify-center" style={{ borderRadius: 999, background: 'var(--color-accent-soft)', color: 'var(--color-accent)' }}>
+      <Wrench size={24} aria-hidden />
+    </span>
+    <h1 className="t-h1">FINODIV is down for maintenance</h1>
+    <p className="t-lead mt-4" style={{ maxWidth: '40ch' }}>
+      We are upgrading the platform. Your courses and progress are safe, and we will be back shortly.
+    </p>
+    <Button className="mt-8" variant="secondary" onClick={() => window.location.reload()}>Check again</Button>
+    <Link to="/login" className="ui-link mt-6 t-small">Team log in</Link>
+  </FullScreen>
+);
+
+const AnnouncementBar: React.FC<{ text: string }> = ({ text }) => {
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(ANNOUNCEMENT_KEY) === text; } catch { return false; }
+  });
+  if (dismissed) return null;
+  const dismiss = () => {
+    try { localStorage.setItem(ANNOUNCEMENT_KEY, text); } catch { /* storage can be blocked */ }
+    setDismissed(true);
+  };
+  return (
+    <div role="status" className="flex shrink-0 items-center gap-3 px-4 py-2 sm:px-6" style={{ background: 'var(--color-accent-soft)', color: 'var(--color-accent-ink)', borderBottom: '1px solid var(--color-border)' }}>
+      <Megaphone size={16} aria-hidden className="shrink-0" />
+      <p className="min-w-0 flex-1 t-small" style={{ fontWeight: 500 }}>{text}</p>
+      <IconButton icon={X} label="Dismiss announcement" onClick={dismiss} style={{ width: 32, height: 32, color: 'inherit' }} />
+    </div>
   );
-  const [authReady, setAuthReady] = useState(false);
+};
+
+const App: React.FC = () => {
+  const [session, setSession] = useState<Session | null>(() => getSession());
+  const [localWallet, setLocalWallet] = useState<string | null>(() => localStorage.getItem(WALLET_KEY));
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     const stored = localStorage.getItem('sidebar');
@@ -74,13 +108,29 @@ const App: React.FC = () => {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
   const mainRef = useRef<HTMLElement>(null);
 
-  const [systemSettings, setSystemSettings] = useState<SystemSettings>({
-    maintenanceMode: false,
-    allowSignups: true,
-    allowLogins: true,
-    siteName: 'FINODIV',
-    supportEmail: 'devolufinodiv@gmail.com',
-  });
+  const token = session?.token ?? null;
+  // The server decides who is signed in. `me` is null once a session expires,
+  // is logged out elsewhere, or the account is suspended.
+  const me = useQuery(convexApi.profiles.me, token ? { sessionToken: token } : 'skip');
+  const settings = useQuery(convexApi.settings.get);
+
+  useEffect(() => {
+    // Drop sessions saved before tokens existed, and any the server no longer recognises.
+    if (!token) clearSession();
+    else if (me === null) {
+      clearSession();
+      setSession(null);
+    }
+  }, [token, me]);
+
+  const signedIn = !!token && !!me;
+  const role = signedIn ? (me.role as UserRole) : UserRole.GUEST;
+  const userId = signedIn ? me.userId : null;
+  const authEmail = signedIn ? me.email : null;
+  const displayName = signedIn ? me.name : null;
+  const avatarUrl = signedIn ? me.avatarUrl ?? null : null;
+  const walletAddress = (signedIn ? me.walletAddress : null) ?? localWallet;
+  const ready = settings !== undefined && (!token || me !== undefined);
 
   // Signed-in users on mobile follow the OS theme; everyone else uses the saved toggle.
   const followSystemTheme = isMobile && role !== UserRole.GUEST;
@@ -111,81 +161,21 @@ const App: React.FC = () => {
     localStorage.setItem('sidebar', isSidebarOpen ? 'open' : 'closed');
   }, [isSidebarOpen]);
 
-  const loadProfile = async (uid: string, email: string | null) => {
-    setUserId(uid);
-    setAuthEmail(email);
-    try {
-      let profile = await convex.query(convexApi.profiles.getByUserId, { userId: uid });
-      if (!profile) {
-        await convex.mutation(convexApi.profiles.upsert, {
-          userId: uid,
-          name: email?.split('@')[0] || 'User',
-          email: email ?? '',
-        });
-        profile = await convex.query(convexApi.profiles.getByUserId, { userId: uid });
-      }
-      setRole((profile?.role as UserRole) || UserRole.LEARNER);
-      setDisplayName(profile?.name || email?.split('@')[0] || null);
-      setAvatarUrl(profile?.avatarUrl || null);
-      if (profile?.walletAddress) {
-        setWalletAddress(profile.walletAddress);
-        localStorage.setItem(WALLET_KEY, profile.walletAddress);
-      }
-    } catch (e) {
-      console.error('loadProfile:', e);
-      setRole(UserRole.LEARNER);
-      setDisplayName(email?.split('@')[0] || null);
-    }
-  };
-
-  useEffect(() => {
-    const sessionStr = localStorage.getItem(SESSION_KEY);
-    if (sessionStr) {
-      try {
-        const { userId: uid, email } = JSON.parse(sessionStr) as { userId: string; email: string };
-        if (uid) {
-          loadProfile(uid, email ?? null).finally(() => setAuthReady(true));
-          return;
-        }
-      } catch {
-        // corrupted session, fall through to guest
-      }
-    }
-    setAuthReady(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const toggleTheme = () => setIsDarkMode(prev => !prev);
 
-  const refreshProfile = async () => {
-    if (!userId) return;
-    const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
-    if (!profile) return;
-    setDisplayName(profile.name);
-    setAvatarUrl(profile.avatarUrl || null);
-  };
-
-  const handleWalletLogin = async (address: string, _targetRole: UserRole) => {
-    setWalletAddress(address);
-    localStorage.setItem(WALLET_KEY, address);
-    window.location.hash = '#/dashboard';
-  };
-
-  const handleLoginSuccess = async (uid: string, email: string) => {
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: uid, email }));
-    await loadProfile(uid, email);
+  const handleLoginSuccess = async (uid: string, email: string, sessionToken: string) => {
+    const next = { userId: uid, email, token: sessionToken };
+    saveSession(next);
+    setSession(next);
     window.location.hash = '#/dashboard';
   };
 
   const logout = () => {
-    localStorage.removeItem(SESSION_KEY);
+    if (token) convex.mutation(convexApi.sessions.signOut, { sessionToken: token }).catch(() => {});
+    clearSession();
     localStorage.removeItem(WALLET_KEY);
-    setRole(UserRole.GUEST);
-    setUserId(null);
-    setAuthEmail(null);
-    setWalletAddress(null);
-    setDisplayName(null);
-    setAvatarUrl(null);
+    setSession(null);
+    setLocalWallet(null);
     window.location.hash = '#/';
   };
 
@@ -199,17 +189,11 @@ const App: React.FC = () => {
     } else {
       address = '0x71C24961234567890ABCDEF12345678901234567';
     }
-    setWalletAddress(address);
+    setLocalWallet(address);
     localStorage.setItem(WALLET_KEY, address);
-    if (userId) {
+    if (token) {
       try {
-        const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
-        await convex.mutation(convexApi.profiles.upsert, {
-          userId,
-          name: profile?.name || displayName || '',
-          email: profile?.email || authEmail || '',
-          walletAddress: address,
-        });
+        await convex.mutation(convexApi.profiles.setWallet, { sessionToken: token, walletAddress: address });
       } catch (e) {
         console.error('handleConnectWallet:', e);
       }
@@ -219,26 +203,22 @@ const App: React.FC = () => {
   const effectiveUserId = userId || 'u_demo';
   const isTeacher = role === UserRole.EDUCATOR || role === UserRole.ADMIN;
 
-  if (!authReady) {
+  if (!ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center" style={{ background: 'var(--color-bg-primary)' }}>
+      <FullScreen>
         <Spinner size={26} label="Loading FINODIV" />
-      </div>
+      </FullScreen>
     );
   }
 
-  if (systemSettings.maintenanceMode && role !== UserRole.ADMIN) {
+  if (settings?.maintenanceMode && role !== UserRole.ADMIN) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center" style={{ background: 'var(--color-bg-primary)' }}>
-        <span className="mb-6 inline-flex h-14 w-14 items-center justify-center" style={{ borderRadius: 999, background: 'var(--color-accent-soft)', color: 'var(--color-accent)' }}>
-          <Wrench size={24} aria-hidden />
-        </span>
-        <h1 className="t-h1">FINODIV is down for maintenance</h1>
-        <p className="t-lead mt-4" style={{ maxWidth: '40ch' }}>
-          We are upgrading the platform. Your courses and progress are safe, and we will be back shortly.
-        </p>
-        <Button className="mt-8" variant="secondary" onClick={() => window.location.reload()}>Check again</Button>
-      </div>
+      <HashRouter>
+        <Routes>
+          <Route path="/login" element={<div style={{ background: 'var(--color-bg-primary)', minHeight: '100vh' }}><Login onLoginSuccess={handleLoginSuccess} /></div>} />
+          <Route path="*" element={<MaintenanceScreen />} />
+        </Routes>
+      </HashRouter>
     );
   }
 
@@ -254,7 +234,7 @@ const App: React.FC = () => {
             <PageErrorBoundary>
               <Routes>
                 <Route path="/" element={<LandingPage />} />
-                <Route path="/login" element={<Login onWalletLogin={handleWalletLogin} onLoginSuccess={handleLoginSuccess} />} />
+                <Route path="/login" element={<Login onLoginSuccess={handleLoginSuccess} />} />
                 <Route path="/join" element={<Navigate to="/login" />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
@@ -292,6 +272,8 @@ const App: React.FC = () => {
               </Link>
             </header>
 
+            {settings?.announcement && <AnnouncementBar text={settings.announcement} />}
+
             <main ref={mainRef} className="custom-scrollbar auth-main-content flex-1 overflow-y-auto">
               <ScrollReset target={mainRef} />
               <PageErrorBoundary>
@@ -303,7 +285,6 @@ const App: React.FC = () => {
                   <Route
                     path="/dashboard"
                     element={
-                      !userId                    ? <Navigate to="/login" /> :
                       role === UserRole.ADMIN    ? <AdminDashboard /> :
                       role === UserRole.EDUCATOR ? <Navigate to="/educator" /> :
                       <Dashboard role={role} />
@@ -312,12 +293,9 @@ const App: React.FC = () => {
 
                   <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
                   <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
-                  <Route
-                    path="/admin/settings"
-                    element={role === UserRole.ADMIN ? <SystemControl settings={systemSettings} onUpdate={setSystemSettings} /> : <Navigate to="/" />}
-                  />
+                  <Route path="/admin/settings" element={role === UserRole.ADMIN ? <SystemControl /> : <Navigate to="/" />} />
 
-                  <Route path="/career-compass" element={!userId ? <Navigate to="/login" /> : <CareerCompass />} />
+                  <Route path="/career-compass" element={<CareerCompass />} />
                   <Route path="/courses" element={<CourseList />} />
                   <Route path="/courses/:id" element={<CourseDetail />} />
                   <Route path="/learning/:id" element={<LearningPlayer />} />
@@ -330,33 +308,30 @@ const App: React.FC = () => {
                   <Route path="/verification" element={<CompanyVerification />} />
                   <Route path="/submit-project" element={<ProjectSubmission />} />
                   <Route path="/certificates" element={<Certificates userId={effectiveUserId} walletAddress={walletAddress} />} />
-                  <Route path="/community" element={!userId ? <Navigate to="/login" /> : <Community role={role} />} />
+                  <Route path="/community" element={<Community role={role} />} />
                   <Route
                     path="/settings"
                     element={
-                      !userId ? <Navigate to="/login" /> : (
-                        <Settings
-                          userId={effectiveUserId}
-                          role={role}
-                          authEmail={authEmail}
-                          walletAddress={walletAddress}
-                          onBindWallet={handleConnectWallet}
-                          onProfileUpdated={refreshProfile}
-                          onLogout={logout}
-                        />
-                      )
+                      <Settings
+                        userId={effectiveUserId}
+                        role={role}
+                        authEmail={authEmail}
+                        walletAddress={walletAddress}
+                        onBindWallet={handleConnectWallet}
+                        onLogout={logout}
+                      />
                     }
                   />
 
-                  <Route path="/jobs" element={!userId ? <Navigate to="/login" /> : <Jobs role={role} />} />
+                  <Route path="/jobs" element={<Jobs role={role} />} />
                   <Route path="/messages" element={<Navigate to="/community" />} />
                   <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
 
-                  <Route path="/educator" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
-                  <Route path="/educator/upload" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <CourseUpload /> : <Navigate to="/dashboard" />)} />
-                  <Route path="/educator/submissions" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <EducatorDashboard submissionsView /> : <Navigate to="/dashboard" />)} />
-                  <Route path="/educator/submissions/:courseId" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <ViewSubmissions /> : <Navigate to="/dashboard" />)} />
+                  <Route path="/educator" element={isTeacher ? <EducatorDashboard /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator/upload" element={isTeacher ? <CourseUpload /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator/submissions" element={isTeacher ? <EducatorDashboard submissionsView /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator/submissions/:courseId" element={isTeacher ? <ViewSubmissions /> : <Navigate to="/dashboard" />} />
 
                   <Route path="*" element={<Navigate to="/" />} />
                 </Routes>

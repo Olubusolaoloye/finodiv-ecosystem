@@ -6,6 +6,7 @@ import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { convex } from '../services/convex';
 import { errorMessage } from '../services/errors';
+import { sessionToken } from '../services/session';
 import { Avatar, Badge, Button, ButtonLink, Card, Dialog, EmptyState, Notice, Select, Skeleton, Spinner } from '../components/ds';
 import { formatDate, plural } from '../lib/format';
 
@@ -21,13 +22,13 @@ const STATUS_LABEL: Record<AppStatus, string> = {
 const TYPE_LABEL: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' };
 
 const Applicants: React.FC<{ jobId: Id<'jobs'>; employerId: string }> = ({ jobId, employerId }) => {
-  const applicants = useQuery(api.jobs.listApplicants, { jobId, employerId });
+  const applicants = useQuery(api.jobs.listApplicants, { sessionToken: sessionToken(), jobId });
   const [error, setError] = useState('');
 
   const setStatus = async (applicationId: Id<'jobApplications'>, status: AppStatus) => {
     setError('');
     try {
-      await convex.mutation(api.jobs.updateApplicationStatus, { applicationId, employerId, status });
+      await convex.mutation(api.jobs.updateApplicationStatus, { sessionToken: sessionToken(), applicationId, status });
     } catch (e) {
       setError(errorMessage(e, 'The status was not saved. Try again.'));
     }
@@ -67,7 +68,7 @@ const Applicants: React.FC<{ jobId: Id<'jobs'>; employerId: string }> = ({ jobId
 };
 
 const EmployerJobs: React.FC<{ employerId: string; onPost: () => void }> = ({ employerId, onPost }) => {
-  const postings = useQuery(api.jobs.listMyPostings, { employerId });
+  const postings = useQuery(api.jobs.listMyPostings, { sessionToken: sessionToken() });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [closing, setClosing] = useState<{ id: Id<'jobs'>; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,7 @@ const EmployerJobs: React.FC<{ employerId: string; onPost: () => void }> = ({ em
     setBusy(true);
     setError('');
     try {
-      await convex.mutation(api.jobs.closeJob, { id: closing.id, postedBy: employerId });
+      await convex.mutation(api.jobs.closeJob, { sessionToken: sessionToken(), id: closing.id });
       setClosing(null);
     } catch (e) {
       setError(errorMessage(e, 'The role was not closed. Try again.'));
