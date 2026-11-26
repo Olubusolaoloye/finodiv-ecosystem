@@ -1,12 +1,15 @@
 import React from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import { useQuery } from 'convex/react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Award, BookOpen, Briefcase, ClipboardList, Compass, GraduationCap, LayoutDashboard, LogOut,
   MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, SlidersHorizontal, Sun, Upload, Users,
 } from 'lucide-react';
+import { api } from '../convex/_generated/api';
 import { UserRole } from '../types';
 import Logo, { Wordmark } from './Logo';
+import ErrorBoundary from './ErrorBoundary';
 import { Avatar, IconButton } from './ds';
 
 interface SidebarProps {
@@ -16,17 +19,21 @@ interface SidebarProps {
   onLogout: () => void;
   displayName?: string | null;
   authEmail?: string | null;
+  userId?: string | null;
+  avatarUrl?: string | null;
   isDarkMode?: boolean;
   onToggleTheme: () => void;
 }
 
 interface NavItem { icon: LucideIcon; label: string; short: string; path: string; end?: boolean }
 
+const CHATS = '/community';
+
 const NAV: Record<'learner' | 'employer' | 'educator' | 'admin', NavItem[]> = {
   learner: [
     { icon: LayoutDashboard, label: 'Dashboard', short: 'Home', path: '/dashboard' },
     { icon: BookOpen, label: 'Courses', short: 'Courses', path: '/courses' },
-    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: CHATS },
     { icon: Briefcase, label: 'Jobs', short: 'Jobs', path: '/jobs' },
     { icon: ClipboardList, label: 'Projects', short: 'Projects', path: '/submit-project' },
     { icon: Award, label: 'Certificates', short: 'Certificates', path: '/certificates' },
@@ -36,14 +43,15 @@ const NAV: Record<'learner' | 'employer' | 'educator' | 'admin', NavItem[]> = {
     { icon: LayoutDashboard, label: 'Overview', short: 'Home', path: '/dashboard' },
     { icon: Users, label: 'Find talent', short: 'Talent', path: '/talent' },
     { icon: Briefcase, label: 'Jobs', short: 'Jobs', path: '/jobs' },
-    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: CHATS },
     { icon: ShieldCheck, label: 'Company verification', short: 'Verify', path: '/verification' },
   ],
   educator: [
     { icon: GraduationCap, label: 'Teaching', short: 'Teaching', path: '/educator', end: true },
+    { icon: ClipboardList, label: 'Grading', short: 'Grading', path: '/educator/submissions' },
+    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: CHATS },
     { icon: Upload, label: 'New course', short: 'New', path: '/educator/upload' },
     { icon: BookOpen, label: 'Course catalog', short: 'Courses', path: '/courses' },
-    { icon: MessagesSquare, label: 'Chats', short: 'Chats', path: '/community' },
   ],
   admin: [
     { icon: LayoutDashboard, label: 'Overview', short: 'Home', path: '/dashboard' },
@@ -68,7 +76,7 @@ export const navFor = (role: UserRole) =>
   NAV.learner;
 
 const Sidebar: React.FC<SidebarProps> = ({
-  role, isOpen, setIsOpen, onLogout, displayName, authEmail, isDarkMode, onToggleTheme,
+  role, isOpen, setIsOpen, onLogout, displayName, authEmail, userId, avatarUrl, isDarkMode, onToggleTheme,
 }) => {
   const links = navFor(role);
   const name = displayName || authEmail?.split('@')[0] || 'Your account';
@@ -111,8 +119,12 @@ const Sidebar: React.FC<SidebarProps> = ({
               title={isOpen ? undefined : link.label}
               style={isOpen ? undefined : { justifyContent: 'center', padding: 0 }}
             >
-              <link.icon aria-hidden />
-              {isOpen ? <span className="truncate">{link.label}</span> : <span className="visually-hidden">{link.label}</span>}
+              <span className="ui-icon-slot">
+                <link.icon aria-hidden />
+                {link.path === CHATS && !isOpen && <Unread userId={userId} variant="dot" />}
+              </span>
+              {isOpen ? <span className="min-w-0 flex-1 truncate">{link.label}</span> : <span className="visually-hidden">{link.label}</span>}
+              {link.path === CHATS && isOpen && <Unread userId={userId} variant="count" />}
             </NavLink>
           ))}
         </nav>
@@ -140,7 +152,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="mt-2 flex items-center gap-2.5 rounded-xl px-1.5 py-1.5" style={{ justifyContent: isOpen ? 'flex-start' : 'center' }}>
             <Link to="/profile/current" aria-label="View your profile" className="shrink-0 rounded-full">
-              <Avatar name={name} size={34} />
+              <Avatar name={name} src={avatarUrl} size={34} />
             </Link>
             {isOpen && (
               <>
@@ -171,17 +183,37 @@ const Sidebar: React.FC<SidebarProps> = ({
       >
         {links.slice(0, 4).map(link => (
           <NavLink key={link.path} to={link.path} end={link.end} className="ui-tabbar-link">
-            <link.icon aria-hidden />
+            <span className="ui-icon-slot">
+              <link.icon aria-hidden />
+              {link.path === CHATS && <Unread userId={userId} variant="dot" />}
+            </span>
             <span>{link.short}</span>
           </NavLink>
         ))}
         <NavLink to="/settings" className="ui-tabbar-link">
-          <Avatar name={name} size={24} />
+          <Avatar name={name} src={avatarUrl} size={24} />
           <span>Profile</span>
         </NavLink>
       </nav>
     </>
   );
 };
+
+const UnreadCount: React.FC<{ userId: string; variant: 'dot' | 'count' }> = ({ userId, variant }) => {
+  const unread = useQuery(api.messages.unreadTotal, { userId }) ?? 0;
+  if (unread <= 0) return null;
+  const label = `${unread} unread message${unread === 1 ? '' : 's'}`;
+  return variant === 'dot'
+    ? <span className="ui-count-dot" role="status" aria-label={label} />
+    : <span className="ui-count" role="status" aria-label={label}>{unread > 99 ? '99+' : unread}</span>;
+};
+
+// The unread badge is decorative: if the query fails, hide it rather than take down the layout.
+const Unread: React.FC<{ userId?: string | null; variant: 'dot' | 'count' }> = ({ userId, variant }) =>
+  userId ? (
+    <ErrorBoundary fallback={null}>
+      <UnreadCount userId={userId} variant={variant} />
+    </ErrorBoundary>
+  ) : null;
 
 export default Sidebar;

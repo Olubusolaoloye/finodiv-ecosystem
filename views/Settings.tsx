@@ -1,12 +1,16 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, ChevronRight, ClipboardList, Compass, LogOut, Mail, UserRound, Wallet } from 'lucide-react';
+import {
+  Award, Camera, ChevronRight, ClipboardList, Compass, Eye, EyeOff, Github, Globe, Linkedin, LogOut, Mail, Send, Twitter, UserRound, Wallet,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { UserRole, WalletBinding } from '../types';
 import { api } from '../services/backend';
 import { convex } from '../services/convex';
+import { errorMessage } from '../services/errors';
 import { api as convexApi } from '../convex/_generated/api';
-import { Avatar, Badge, Button, ButtonAnchor, Card, Field, Input, Notice, PageHeader, Textarea } from '../components/ds';
+import type { Id } from '../convex/_generated/dataModel';
+import { Avatar, Badge, Button, ButtonAnchor, Card, Field, IconButton, Input, Notice, PageHeader, Spinner, Textarea } from '../components/ds';
 import { shortAddress } from '../lib/format';
 import { mailto } from '../lib/site';
 
@@ -16,8 +20,24 @@ interface SettingsProps {
   authEmail: string | null;
   walletAddress: string | null;
   onBindWallet: () => void;
+  onProfileUpdated?: () => void;
   onLogout: () => void;
 }
+
+type SocialKey = 'twitter' | 'linkedin' | 'github' | 'telegram' | 'website';
+type Socials = Record<SocialKey, string>;
+
+const EMPTY_SOCIALS: Socials = { twitter: '', linkedin: '', github: '', telegram: '', website: '' };
+
+const SOCIAL_FIELDS: Array<{ key: SocialKey; label: string; icon: LucideIcon; placeholder: string }> = [
+  { key: 'linkedin', label: 'LinkedIn', icon: Linkedin, placeholder: 'linkedin.com/in/you' },
+  { key: 'twitter', label: 'X', icon: Twitter, placeholder: '@handle' },
+  { key: 'github', label: 'GitHub', icon: Github, placeholder: 'username' },
+  { key: 'telegram', label: 'Telegram', icon: Send, placeholder: '@handle' },
+  { key: 'website', label: 'Website', icon: Globe, placeholder: 'yoursite.com' },
+];
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 const Section: React.FC<{ title: string; description?: string; children: React.ReactNode }> = ({ title, description, children }) => (
   <section className="grid gap-5 py-8 lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:gap-12" style={{ borderTop: '1px solid var(--color-border)' }}>
@@ -37,13 +57,28 @@ const QuickLink: React.FC<{ to: string; icon: LucideIcon; label: string }> = ({ 
   </Link>
 );
 
-const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddress, onBindWallet, onLogout }) => {
+const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddress, onBindWallet, onProfileUpdated, onLogout }) => {
   const [name, setName] = useState('');
+  const [title, setTitle] = useState('');
   const [bio, setBio] = useState('');
+  const [socials, setSocials] = useState<Socials>(EMPTY_SOCIALS);
   const [email, setEmail] = useState(authEmail ?? '');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+  const avatarInput = useRef<HTMLInputElement>(null);
+
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [changingPw, setChangingPw] = useState(false);
+  const [pwMessage, setPwMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
   const [binding, setBinding] = useState<WalletBinding | null>(null);
   const [isBinding, setIsBinding] = useState(false);
 
@@ -52,8 +87,11 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     convex.query(convexApi.profiles.getByUserId, { userId }).then(profile => {
       if (!profile) return;
       setName(profile.name || '');
+      setTitle(profile.title || '');
       setBio(profile.bio || '');
+      setAvatarUrl(profile.avatarUrl || null);
       setEmail(profile.email || authEmail || '');
+      setSocials({ ...EMPTY_SOCIALS, ...Object.fromEntries(Object.entries(profile.socials ?? {}).filter(([, v]) => v)) });
     }).catch(() => {});
   }, [userId, authEmail]);
 
@@ -63,14 +101,64 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
     setSaving(true);
     setError('');
     try {
-      await convex.mutation(convexApi.profiles.upsert, { userId, name: name.trim(), email, bio: bio.trim() });
+      await convex.mutation(convexApi.profiles.updateProfile, {
+        userId,
+        name: name.trim(),
+        title: title.trim(),
+        bio: bio.trim(),
+        socials,
+      });
+      onProfileUpdated?.();
       setSaved(true);
       window.setTimeout(() => setSaved(false), 3000);
-    } catch {
-      setError('Your changes were not saved. Check your connection and try again.');
+    } catch (err) {
+      setError(errorMessage(err, 'Your changes were not saved. Check your connection and try again.'));
     } finally {
       setSaving(false);
     }
+  };
+
+  const uploadAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError('');
+    if (!file.type.startsWith('image/')) { setAvatarError('Choose an image file, such as a JPG or PNG.'); return; }
+    if (file.size > MAX_AVATAR_BYTES) { setAvatarError('Choose an image under 5 MB.'); return; }
+    setUploading(true);
+    try {
+      const uploadUrl = await convex.mutation(convexApi.profiles.generateAvatarUploadUrl, {});
+      const res = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+      if (!res.ok) throw new Error('Upload failed');
+      const { storageId } = (await res.json()) as { storageId: Id<'_storage'> };
+      const url = await convex.mutation(convexApi.profiles.setAvatar, { userId, storageId });
+      setAvatarUrl(url);
+      onProfileUpdated?.();
+    } catch (err) {
+      setAvatarError(errorMessage(err, 'Your photo was not uploaded. Try again.'));
+    }
+    setUploading(false);
+  };
+
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMessage(null);
+    if (!currentPw || !newPw || !confirmPw) { setPwMessage({ ok: false, text: 'Fill in all three password fields.' }); return; }
+    if (newPw.length < 8) { setPwMessage({ ok: false, text: 'Your new password needs at least 8 characters.' }); return; }
+    if (newPw !== confirmPw) { setPwMessage({ ok: false, text: 'The new passwords do not match.' }); return; }
+    setChangingPw(true);
+    try {
+      const result = await convex.action(convexApi.authActions.changePassword, { userId, currentPassword: currentPw, newPassword: newPw });
+      if (result.ok) {
+        setPwMessage({ ok: true, text: 'Password changed. Use it the next time you log in.' });
+        setCurrentPw(''); setNewPw(''); setConfirmPw('');
+      } else {
+        setPwMessage({ ok: false, text: result.error ?? 'Your password was not changed. Try again.' });
+      }
+    } catch {
+      setPwMessage({ ok: false, text: 'Your password was not changed. Check your connection and try again.' });
+    }
+    setChangingPw(false);
   };
 
   const bindWallet = async () => {
@@ -86,10 +174,11 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
   };
 
   const linked = binding?.address ?? null;
+  const pwType = showPw ? 'text' : 'password';
 
   return (
     <div className="ui-page">
-      <PageHeader title="Settings" description="Your profile, wallet and account." />
+      <PageHeader title="Settings" description="Your profile, password, wallet and account." />
 
       <div className="mb-2 grid gap-3 sm:grid-cols-2 md:hidden">
         <QuickLink to="/profile/current" icon={UserRound} label="View your profile" />
@@ -99,23 +188,88 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
       </div>
 
       <Section title="Profile" description="This is what employers and other learners see on your profile.">
-        <form onSubmit={saveProfile} noValidate className="flex flex-col gap-5">
-          <div className="flex items-center gap-4">
-            <Avatar name={name || authEmail} size={56} />
-            <div className="min-w-0">
-              <p className="truncate" style={{ fontWeight: 600 }}>{name || 'Your name'}</p>
-              <Link to="/profile/current" className="ui-link t-small">View your public profile</Link>
-            </div>
+        <div className="mb-6 flex items-center gap-4">
+          <input ref={avatarInput} type="file" accept="image/*" className="visually-hidden" tabIndex={-1} aria-hidden onChange={uploadAvatar} />
+          <span className="relative inline-flex">
+            <Avatar name={name || authEmail} src={avatarUrl} size={64} />
+            {uploading && (
+              <span className="absolute inset-0 flex items-center justify-center" style={{ borderRadius: 999, background: 'var(--color-overlay)' }}>
+                <Spinner size={18} label="Uploading photo" />
+              </span>
+            )}
+          </span>
+          <div className="min-w-0">
+            <Button size="sm" variant="secondary" icon={Camera} onClick={() => avatarInput.current?.click()} disabled={uploading}>
+              {avatarUrl ? 'Change photo' : 'Add a photo'}
+            </Button>
+            <p className="mt-1.5 t-caption">JPG, PNG or GIF, up to 5 MB.</p>
           </div>
-          <Field label="Display name" htmlFor="display-name" error={error && !name.trim() ? error : null}>
-            <Input id="display-name" value={name} onChange={e => setName(e.target.value)} autoComplete="name" maxLength={60} />
-          </Field>
+        </div>
+        {avatarError && <Notice tone="danger" className="mb-5">{avatarError}</Notice>}
+
+        <form onSubmit={saveProfile} noValidate className="flex flex-col gap-5">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Display name" htmlFor="display-name" error={error && !name.trim() ? error : null}>
+              <Input id="display-name" value={name} onChange={e => setName(e.target.value)} autoComplete="name" maxLength={80} />
+            </Field>
+            <Field label="Headline" htmlFor="headline" optional>
+              <Input id="headline" value={title} onChange={e => setTitle(e.target.value)} maxLength={120} placeholder="Smart contract developer" />
+            </Field>
+          </div>
           <Field label="Bio" htmlFor="bio" optional hint="One or two sentences about what you do or are learning.">
-            <Textarea id="bio" rows={3} value={bio} onChange={e => setBio(e.target.value)} maxLength={280} style={{ minHeight: 96 }} />
+            <Textarea id="bio" rows={3} value={bio} onChange={e => setBio(e.target.value)} maxLength={500} style={{ minHeight: 96 }} />
           </Field>
+
+          <fieldset className="flex flex-col gap-3">
+            <legend className="ui-label">Links <span className="t-muted" style={{ fontWeight: 400 }}>(optional)</span></legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {SOCIAL_FIELDS.map(({ key, label, icon, placeholder }) => (
+                <div key={key}>
+                  <label htmlFor={`social-${key}`} className="visually-hidden">{label}</label>
+                  <Input
+                    id={`social-${key}`}
+                    icon={icon}
+                    value={socials[key]}
+                    onChange={e => setSocials(s => ({ ...s, [key]: e.target.value }))}
+                    placeholder={`${label}: ${placeholder}`}
+                    maxLength={200}
+                    autoComplete="off"
+                  />
+                </div>
+              ))}
+            </div>
+          </fieldset>
+
           {error && name.trim() && <Notice tone="danger">{error}</Notice>}
           {saved && <Notice tone="success">Profile saved.</Notice>}
           <div><Button type="submit" loading={saving}>Save profile</Button></div>
+        </form>
+      </Section>
+
+      <Section title="Password" description="Use at least 8 characters. You stay logged in on this device after changing it.">
+        <form onSubmit={changePassword} noValidate className="flex flex-col gap-5">
+          <input type="email" autoComplete="username" value={email} readOnly hidden />
+          <Field label="Current password" htmlFor="current-pw">
+            <Input id="current-pw" type={pwType} value={currentPw} onChange={e => setCurrentPw(e.target.value)} autoComplete="current-password" />
+          </Field>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="New password" htmlFor="new-pw">
+              <Input id="new-pw" type={pwType} value={newPw} onChange={e => setNewPw(e.target.value)} autoComplete="new-password" minLength={8} />
+            </Field>
+            <Field label="Repeat new password" htmlFor="confirm-pw">
+              <Input id="confirm-pw" type={pwType} value={confirmPw} onChange={e => setConfirmPw(e.target.value)} autoComplete="new-password" minLength={8} />
+            </Field>
+          </div>
+          {pwMessage && <Notice tone={pwMessage.ok ? 'success' : 'danger'}>{pwMessage.text}</Notice>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" loading={changingPw}>Change password</Button>
+            <IconButton
+              icon={showPw ? EyeOff : Eye}
+              label={showPw ? 'Hide passwords' : 'Show passwords'}
+              aria-pressed={showPw}
+              onClick={() => setShowPw(v => !v)}
+            />
+          </div>
         </form>
       </Section>
 
@@ -150,8 +304,8 @@ const Settings: React.FC<SettingsProps> = ({ userId, role, authEmail, walletAddr
             </div>
           </Card>
           <p className="t-small t-secondary">
-            To change your email or password, email our support team from this address.{' '}
-            <a href={mailto('Account change request')} className="ui-link">Contact support</a>
+            To change your email, write to our support team from this address.{' '}
+            <a href={mailto('Email change request')} className="ui-link">Contact support</a>
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
             <ButtonAnchor variant="secondary" href={mailto('Account deletion request')}>Ask to delete my account</ButtonAnchor>

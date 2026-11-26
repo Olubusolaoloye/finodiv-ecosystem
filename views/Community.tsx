@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import { UserRole } from '../types';
 import { getSession } from '../services/session';
 import { convex } from '../services/convex';
+import { errorMessage } from '../services/errors';
 import { api } from '../convex/_generated/api';
 import { Id } from '../convex/_generated/dataModel';
 import {
-  Hash, ImagePlus, Image as ImageIcon, Lock, LogIn, LogOut, Menu, MessagesSquare, Mic, Pause, Pin, Play, Plus,
+  Briefcase, Hash, ImagePlus, Image as ImageIcon, Lock, LogIn, LogOut, Menu, MessagesSquare, Mic, Pause, Pin, Play, Plus,
   Search, Send, ShieldCheck, Square, Trash2, X,
 } from 'lucide-react';
 import { Avatar, Button, Dialog, EmptyState, Field, IconButton, Input, Spinner, Textarea } from '../components/ds';
@@ -17,17 +19,31 @@ interface ChatRoom {
   description: string; iconColor: string; isActive: boolean;
 }
 interface Message {
-  _id: Id<'communityMessages'>; _creationTime: number;
-  roomId: Id<'chatRooms'>; userId: string; content: string;
-  imageStorageId?: Id<'_storage'>; audioStorageId?: Id<'_storage'>;
+  _id: string; _creationTime: number;
+  userId: string; content: string;
   audioDuration?: number; imageUrl?: string; audioUrl?: string;
   isPinned: boolean; userName: string; userRole: string; userAvatar?: string;
+}
+interface Conversation {
+  _id: Id<'conversations'>; otherUserId: string; otherName: string; otherRole: string;
+  otherAvatar?: string; jobTitle?: string; lastMessageAt: number;
+  lastMessagePreview: string; lastSenderId?: string; unread: number;
 }
 interface CurrentUser { id: string; name: string; avatarUrl: string }
 
 const ROOM_COLORS = ['#7C3AED', '#2563EB', '#0891B2', '#059669', '#D97706', '#DC2626', '#DB2777', '#4B5563'];
 
+const ROLE_LABEL: Record<string, string> = {
+  EMPLOYER: 'Employer', EDUCATOR: 'Educator', LEARNER: 'Learner', ADMIN: 'Admin', MOD: 'Moderator',
+};
+
+const looksLikeId = (s: string | null): s is string => !!s && /^[a-z0-9]{20,}$/.test(s);
+
 const timeOf = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const shortTime = (ts: number) => {
+  const d = new Date(ts);
+  return d.toDateString() === new Date().toDateString() ? timeOf(ts) : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+};
 const dayOf = (ts: number) => {
   const d = new Date(ts);
   const today = new Date();
@@ -48,6 +64,13 @@ const RoomTile: React.FC<{ room: Pick<ChatRoom, 'name' | 'iconColor'>; size?: nu
   >
     {(room.name?.[0] ?? '#').toUpperCase()}
   </span>
+);
+
+const ListLabel: React.FC<{ children: React.ReactNode; count?: number }> = ({ children, count }) => (
+  <h2 className="flex items-center gap-2 px-3 pb-1.5 pt-3 t-caption" style={{ fontWeight: 600 }}>
+    {children}
+    {typeof count === 'number' && <span className="num t-muted" style={{ fontWeight: 400 }}>{count}</span>}
+  </h2>
 );
 
 const VoiceNote: React.FC<{ url: string; seconds?: number; own: boolean }> = ({ url, seconds, own }) => {
@@ -107,14 +130,19 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   const session = getSession();
 
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
-  const [activeRoom, setActiveRoom] = useState<ChatRoom | null>(null);
+  const [activeRoom, setActiveRoomState] = useState<ChatRoom | null>(null);
+  const [activeDmId, setActiveDmId] = useState<Id<'conversations'> | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pendingWith = searchParams.get('with');
+  const pendingDm = searchParams.get('dm');
+
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [showPinned, setShowPinned] = useState(true);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [roomSearch, setRoomSearch] = useState('');
+  const [listSearch, setListSearch] = useState('');
 
   const [imgFile, setImgFile] = useState<File | null>(null);
   const [imgPreview, setImgPreview] = useState<string | null>(null);
@@ -138,32 +166,74 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   const [newColor, setNewColor] = useState(ROOM_COLORS[0]);
 
   const rooms = (useQuery(api.community.listRooms) ?? []) as ChatRoom[];
-  const messages = useQuery(api.community.listMessagesWithProfiles, activeRoom ? { roomId: activeRoom._id } : 'skip') as Message[] | undefined;
+  const conversations = (useQuery(api.messages.listConversations, session ? { userId: session.userId } : 'skip') ?? []) as Conversation[];
+  const roomMessages = useQuery(api.community.listMessagesWithProfiles, activeRoom ? { roomId: activeRoom._id } : 'skip');
+  const dmMessages = useQuery(api.messages.listMessages, activeDmId && session ? { conversationId: activeDmId, userId: session.userId } : 'skip');
   const memberIds = useQuery(api.community.getUserMemberships, session ? { userId: session.userId } : 'skip');
   const joined = new Set<string>((memberIds ?? []).map(String));
 
-  useEffect(() => {
-    if (!session) return;
-    convex.query(api.profiles.getByUserId, { userId: session.userId }).then((p: any) => {
-      setCurrentUser({ id: session.userId, name: p?.name || session.email?.split('@')[0] || 'You', avatarUrl: p?.avatarUrl || '' });
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const inDm = activeDmId !== null;
+  const activeConvo = inDm ? conversations.find(c => c._id === activeDmId) ?? null : null;
+  const messages: Message[] | undefined = inDm
+    ? dmMessages?.map(m => ({ ...m, isPinned: false }))
+    : (roomMessages as Message[] | undefined);
 
-  useEffect(() => {
-    if (activeRoom || rooms.length === 0) return;
-    const firstJoined = memberIds?.length ? rooms.find(r => memberIds.map(String).includes(String(r._id))) : undefined;
-    setActiveRoom(firstJoined ?? rooms[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rooms.length, memberIds]);
-
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages?.length, activeRoom?._id]);
-  useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
+  const setActiveRoom = (room: ChatRoom | null) => { setActiveDmId(null); setActiveRoomState(room); };
+  const openDm = (id: Id<'conversations'>) => { setActiveRoomState(null); setActiveDmId(id); setDrawerOpen(false); };
 
   const notify = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(null), 4000);
   };
+
+  useEffect(() => {
+    if (!session) return;
+    convex.query(api.profiles.getByUserId, { userId: session.userId }).then(p => {
+      setCurrentUser({ id: session.userId, name: p?.name || session.email?.split('@')[0] || 'You', avatarUrl: p?.avatarUrl || '' });
+    }).catch(() => setCurrentUser({ id: session.userId, name: session.email?.split('@')[0] || 'You', avatarUrl: '' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Deep links: ?with=<userId>[&job=<jobId>] starts or reopens a direct message; ?dm=<conversationId> opens one.
+  useEffect(() => {
+    if (!session) return;
+    if (pendingDm) {
+      if (looksLikeId(pendingDm)) openDm(pendingDm as Id<'conversations'>);
+      setSearchParams({}, { replace: true });
+      return;
+    }
+    if (!pendingWith) return;
+    const jobId = searchParams.get('job');
+    convex.mutation(api.messages.startConversation, {
+      userId: session.userId,
+      otherUserId: pendingWith,
+      jobId: looksLikeId(jobId) ? (jobId as Id<'jobs'>) : undefined,
+    })
+      .then(id => openDm(id))
+      .catch(e => notify(errorMessage(e, 'That chat could not be opened. Try again.')))
+      .finally(() => setSearchParams({}, { replace: true }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingWith, pendingDm]);
+
+  // Mark a direct message as read while it is open.
+  useEffect(() => {
+    if (!activeDmId || !session || !dmMessages) return;
+    if ((activeConvo?.unread ?? 0) > 0) {
+      convex.mutation(api.messages.markRead, { conversationId: activeDmId, userId: session.userId }).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDmId, dmMessages?.length, activeConvo?.unread]);
+
+  // With nothing open, start in the first room the person has joined.
+  useEffect(() => {
+    if (activeRoom || activeDmId || pendingWith || pendingDm || rooms.length === 0) return;
+    const firstJoined = memberIds?.length ? rooms.find(r => memberIds.map(String).includes(String(r._id))) : undefined;
+    setActiveRoomState(firstJoined ?? rooms[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rooms.length, memberIds]);
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages?.length, activeRoom?._id, activeDmId]);
+  useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
 
   const joinRoom = async (room: ChatRoom) => {
     if (!currentUser) return;
@@ -171,8 +241,8 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     try {
       await convex.mutation(api.community.joinRoom, { roomId: room._id, userId: currentUser.id });
       setActiveRoom(room);
-    } catch (e: any) {
-      notify(e?.message ?? 'You could not join this room. Try again.');
+    } catch (e) {
+      notify(errorMessage(e, 'You could not join this room. Try again.'));
     }
     setJoiningId(null);
   };
@@ -180,7 +250,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   const leaveRoom = async (room: ChatRoom) => {
     if (!currentUser) return;
     try { await convex.mutation(api.community.leaveRoom, { roomId: room._id, userId: currentUser.id }); }
-    catch (e: any) { notify(e?.message ?? 'You could not leave this room. Try again.'); }
+    catch (e) { notify(errorMessage(e, 'You could not leave this room. Try again.')); }
   };
 
   const pickImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -236,12 +306,13 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
   const upload = async (blob: Blob) => {
     const url = await convex.mutation(api.community.generateUploadUrl, {});
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+    if (!res.ok) throw new Error('Upload failed');
     return (await res.json()).storageId as Id<'_storage'>;
   };
 
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if ((!input.trim() && !imgFile && !audioBlob) || !currentUser || !activeRoom || sending) return;
+    if ((!input.trim() && !imgFile && !audioBlob) || !currentUser || (!activeRoom && !activeDmId) || sending) return;
     const text = input.trim();
     setInput('');
     setSending(true);
@@ -268,13 +339,20 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     }
 
     try {
-      await convex.mutation(api.community.sendMessage, {
-        roomId: activeRoom._id, userId: currentUser.id, content: text,
-        imageStorageId, audioStorageId, audioDuration,
-      });
-    } catch {
+      if (activeDmId) {
+        await convex.mutation(api.messages.send, {
+          conversationId: activeDmId, senderId: currentUser.id, content: text,
+          imageStorageId, audioStorageId, audioDuration,
+        });
+      } else if (activeRoom) {
+        await convex.mutation(api.community.sendMessage, {
+          roomId: activeRoom._id, userId: currentUser.id, content: text,
+          imageStorageId, audioStorageId, audioDuration,
+        });
+      }
+    } catch (err) {
       if (text) setInput(text);
-      notify('Your message was not sent. Try again.');
+      notify(errorMessage(err, 'Your message was not sent. Try again.'));
     }
     setSending(false);
   };
@@ -289,19 +367,16 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
         name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, createdBy: currentUser.id,
       });
       await convex.mutation(api.community.joinRoom, { roomId, userId: currentUser.id });
-      window.setTimeout(() => {
-        const room = rooms.find(r => String(r._id) === String(roomId));
-        if (room) setActiveRoom(room);
-      }, 600);
+      setActiveRoom({ _id: roomId, name: newName.trim(), slug, description: newDesc.trim(), iconColor: newColor, isActive: true });
       setShowCreate(false);
       setNewName(''); setNewDesc(''); setNewColor(ROOM_COLORS[0]);
-    } catch (err: any) {
-      notify(err?.message ?? 'The room was not created. Try again.');
+    } catch (err) {
+      notify(errorMessage(err, 'The room was not created. Try again.'));
     }
     setCreating(false);
   };
 
-  const isMember = activeRoom ? joined.has(String(activeRoom._id)) : false;
+  const isMember = inDm || (activeRoom ? joined.has(String(activeRoom._id)) : false);
   const pinned = (messages ?? []).filter(m => m.isPinned);
   const groups = (messages ?? []).reduce<Array<{ day: string; items: Message[] }>>((acc, m) => {
     const day = dayOf(m._creationTime);
@@ -309,22 +384,65 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
     if (last?.day === day) last.items.push(m); else acc.push({ day, items: [m] });
     return acc;
   }, []);
-  const filteredRooms = rooms.filter(r => r.name.toLowerCase().includes(roomSearch.trim().toLowerCase()));
+  const q = listSearch.trim().toLowerCase();
+  const filteredRooms = rooms.filter(r => r.name.toLowerCase().includes(q));
+  const filteredConvos = conversations.filter(c => c.otherName.toLowerCase().includes(q) || (c.jobTitle ?? '').toLowerCase().includes(q));
+  const unreadElsewhere = conversations.reduce((n, c) => n + (c._id === activeDmId ? 0 : c.unread), 0);
+  const chatTitle = inDm ? (activeConvo?.otherName ?? 'Direct message') : activeRoom?.name ?? '';
   const canSend = (input.trim().length > 0 || !!imgFile || !!audioBlob) && !sending;
+  const hasChat = !!activeRoom || inDm;
 
-  const roomList = (
+  const chatList = (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-3 px-4 pb-3 pt-5">
         <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>Chats</h1>
         {currentUser && <IconButton icon={Plus} label="Create a room" outline onClick={() => setShowCreate(true)} />}
       </div>
-      <div className="px-4 pb-3">
-        <label htmlFor="room-search" className="visually-hidden">Search rooms</label>
-        <Input id="room-search" icon={Search} value={roomSearch} onChange={e => setRoomSearch(e.target.value)} placeholder="Search rooms" style={{ height: 40 }} />
+      <div className="px-4 pb-1">
+        <label htmlFor="chat-search" className="visually-hidden">Search chats</label>
+        <Input id="chat-search" icon={Search} value={listSearch} onChange={e => setListSearch(e.target.value)} placeholder="Search people and rooms" style={{ height: 40 }} />
       </div>
-      <nav aria-label="Rooms" className="custom-scrollbar flex-1 overflow-y-auto px-2 pb-3">
+      <nav aria-label="Chats" className="custom-scrollbar flex-1 overflow-y-auto px-2 pb-3">
+        <ListLabel count={conversations.length}>Direct messages</ListLabel>
+        {filteredConvos.length === 0 && (
+          <p className="px-3 pb-2 t-small t-muted">
+            {q ? 'No one matches that search.' : 'No direct messages yet. Message an employer from Jobs, or anyone from their profile.'}
+          </p>
+        )}
+        {filteredConvos.map(convo => {
+          const active = activeDmId === convo._id;
+          const unread = convo.unread > 0 && !active;
+          return (
+            <button
+              key={convo._id}
+              type="button"
+              onClick={() => openDm(convo._id)}
+              aria-current={active ? 'true' : undefined}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+              style={{ borderRadius: 'var(--radius-md)', background: active ? 'var(--color-accent-soft)' : 'transparent', transition: 'background-color 0.15s' }}
+            >
+              <Avatar name={convo.otherName} src={convo.otherAvatar} size={40} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate" style={{ fontWeight: unread ? 700 : 600, fontSize: 14.5, color: active ? 'var(--color-accent-ink)' : 'var(--color-text-primary)' }}>{convo.otherName}</span>
+                  <span className="shrink-0 t-caption">{shortTime(convo.lastMessageAt)}</span>
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate t-caption" style={unread ? { color: 'var(--color-text-primary)', fontWeight: 600 } : undefined}>
+                    {convo.lastMessagePreview
+                      ? `${convo.lastSenderId === session?.userId ? 'You: ' : ''}${convo.lastMessagePreview}`
+                      : convo.jobTitle ? `About ${convo.jobTitle}` : 'No messages yet'}
+                  </span>
+                  {unread && <span className="ui-count" aria-label={`${convo.unread} unread`}>{convo.unread > 99 ? '99+' : convo.unread}</span>}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+
+        <ListLabel count={rooms.length}>Rooms</ListLabel>
         {filteredRooms.length === 0 && (
-          <p className="px-3 py-2 t-small t-muted">{roomSearch ? 'No rooms match that search.' : 'No rooms yet. Create the first one.'}</p>
+          <p className="px-3 py-2 t-small t-muted">{q ? 'No rooms match that search.' : 'No rooms yet. Create the first one.'}</p>
         )}
         {filteredRooms.map(room => {
           const active = activeRoom?._id === room._id;
@@ -369,20 +487,39 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
       )}
 
       <aside className="hidden w-[300px] shrink-0 md:block" style={{ background: 'var(--color-bg-card)', borderRight: '1px solid var(--color-border)' }}>
-        {roomList}
+        {chatList}
       </aside>
 
       {drawerOpen && (
-        <div className="fixed inset-0 z-[90] flex md:hidden" role="dialog" aria-modal="true" aria-label="Rooms">
-          <div className="h-full w-[86%] max-w-[320px]" style={{ background: 'var(--color-bg-card)', boxShadow: 'var(--shadow-lg)' }}>{roomList}</div>
-          <button type="button" aria-label="Close rooms" className="flex-1" style={{ background: 'var(--color-overlay)' }} onClick={() => setDrawerOpen(false)} />
+        <div className="fixed inset-0 z-[90] flex md:hidden" role="dialog" aria-modal="true" aria-label="Chats">
+          <div className="h-full w-[86%] max-w-[320px]" style={{ background: 'var(--color-bg-card)', boxShadow: 'var(--shadow-lg)' }}>{chatList}</div>
+          <button type="button" aria-label="Close chats" className="flex-1" style={{ background: 'var(--color-overlay)' }} onClick={() => setDrawerOpen(false)} />
         </div>
       )}
 
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center gap-3 px-3 sm:px-5" style={{ background: 'var(--color-bg-card)', borderBottom: '1px solid var(--color-border)' }}>
-          <IconButton icon={Menu} label="Show rooms" className="md:hidden" onClick={() => setDrawerOpen(true)} />
-          {activeRoom ? (
+          <span className="relative inline-flex md:hidden">
+            <IconButton icon={Menu} label={unreadElsewhere ? `Show chats, ${unreadElsewhere} unread` : 'Show chats'} onClick={() => setDrawerOpen(true)} />
+            {unreadElsewhere > 0 && <span className="ui-count-dot" style={{ top: 7, right: 7 }} aria-hidden />}
+          </span>
+          {inDm ? (
+            <Link
+              to={activeConvo ? `/profile/${activeConvo.otherUserId}` : '/community'}
+              className="flex min-w-0 flex-1 items-center gap-3 rounded-lg"
+              style={{ color: 'inherit', textDecoration: 'none' }}
+            >
+              <Avatar name={chatTitle} src={activeConvo?.otherAvatar} size={38} />
+              <span className="min-w-0">
+                <span className="block truncate" style={{ fontFamily: 'var(--font-sans)', fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' }}>{chatTitle}</span>
+                <span className="flex items-center gap-1.5 truncate t-caption">
+                  {activeConvo?.jobTitle
+                    ? <><Briefcase size={12} aria-hidden className="shrink-0" /> <span className="truncate">{activeConvo.jobTitle}</span></>
+                    : ROLE_LABEL[activeConvo?.otherRole ?? ''] ?? 'Direct message'}
+                </span>
+              </span>
+            </Link>
+          ) : activeRoom ? (
             <>
               <RoomTile room={activeRoom} size={38} />
               <div className="min-w-0 flex-1">
@@ -403,12 +540,12 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
           )}
         </header>
 
-        {showPinned && pinned.length > 0 && (
+        {!inDm && showPinned && pinned.length > 0 && (
           <div className="flex shrink-0 items-center gap-3 px-4 py-2 sm:px-6" style={{ background: 'var(--color-accent-soft)', borderBottom: '1px solid var(--color-border)' }}>
             <Pin size={14} aria-hidden style={{ color: 'var(--color-accent)' }} />
             <div className="flex min-w-0 flex-1 gap-5 overflow-hidden">
               {pinned.map(p => (
-                <span key={String(p._id)} className="inline-flex max-w-[260px] items-center gap-1.5 truncate t-small" style={{ color: 'var(--color-accent-ink)', fontWeight: 500 }}>
+                <span key={p._id} className="inline-flex max-w-[260px] items-center gap-1.5 truncate t-small" style={{ color: 'var(--color-accent-ink)', fontWeight: 500 }}>
                   {p.content || (p.audioUrl ? <><Mic size={13} aria-hidden /> Voice note</> : p.imageUrl ? <><ImageIcon size={13} aria-hidden /> Image</> : 'Message')}
                 </span>
               ))}
@@ -417,12 +554,14 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
           </div>
         )}
 
-        {!activeRoom ? (
+        {!hasChat ? (
           <div className="flex flex-1 items-center justify-center p-6">
             <EmptyState
               icon={MessagesSquare}
-              title={rooms.length ? 'Pick a room to start chatting' : 'No rooms yet'}
-              description={rooms.length ? 'Choose a room from the list, or create your own.' : 'Create the first room and invite other learners in.'}
+              title={rooms.length || conversations.length ? 'Pick a chat to start messaging' : 'No chats yet'}
+              description={rooms.length || conversations.length
+                ? 'Open a direct message or a room from the list, or create your own room.'
+                : 'Create the first room and invite other learners in.'}
               action={currentUser ? <Button icon={Plus} onClick={() => setShowCreate(true)}>Create a room</Button> : undefined}
             />
           </div>
@@ -433,9 +572,9 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                 <div className="flex justify-center pt-16"><Spinner label="Loading messages" /></div>
               ) : messages.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-center t-muted">
-                  <Hash size={32} aria-hidden />
-                  <p style={{ fontWeight: 600 }}>No messages yet</p>
-                  <p className="t-small">Start the conversation in {activeRoom.name}.</p>
+                  {inDm ? <Avatar name={chatTitle} src={activeConvo?.otherAvatar} size={56} /> : <Hash size={32} aria-hidden />}
+                  <p className="mt-2" style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{inDm ? `Start your conversation with ${chatTitle}` : 'No messages yet'}</p>
+                  <p className="t-small">{inDm ? 'Only the two of you can see these messages.' : `Start the conversation in ${chatTitle}.`}</p>
                 </div>
               ) : (
                 groups.map(({ day, items }) => (
@@ -450,7 +589,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                         const prev = i > 0 ? items[i - 1] : null;
                         const clustered = !!prev && prev.userId === msg.userId && msg._creationTime - prev._creationTime < 120000;
                         return (
-                          <li key={String(msg._id)} className={`group flex items-end gap-2.5 ${own ? 'flex-row-reverse' : ''} ${clustered ? '' : 'mt-3'}`}>
+                          <li key={msg._id} className={`group flex items-end gap-2.5 ${own ? 'flex-row-reverse' : ''} ${clustered ? '' : 'mt-3'}`}>
                             {!own && (
                               <span className="w-8 shrink-0">
                                 {!clustered && <Avatar name={msg.userName} src={msg.userAvatar || null} size={32} />}
@@ -460,7 +599,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                               {!clustered && (
                                 <div className={`mb-1 flex items-center gap-2 px-1 ${own ? 'flex-row-reverse' : ''}`}>
                                   <span className="t-small" style={{ fontWeight: 600 }}>{own ? 'You' : msg.userName}</span>
-                                  {staff && <span className="inline-flex items-center gap-1 t-caption" style={{ color: 'var(--color-accent-ink)', fontWeight: 600 }}><ShieldCheck size={12} aria-hidden /> Staff</span>}
+                                  {staff && !inDm && <span className="inline-flex items-center gap-1 t-caption" style={{ color: 'var(--color-accent-ink)', fontWeight: 600 }}><ShieldCheck size={12} aria-hidden /> Staff</span>}
                                   <span className="t-caption">{timeOf(msg._creationTime)}</span>
                                 </div>
                               )}
@@ -477,7 +616,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                                   }}
                                 >
                                   {msg.content && (
-                                    <p className="px-3.5 py-2.5" style={{ fontSize: 15, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{msg.content}</p>
+                                    <p className="px-3.5 py-2.5" style={{ fontSize: 15, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{msg.content}</p>
                                   )}
                                   {msg.imageUrl && (
                                     <a href={msg.imageUrl} target="_blank" rel="noopener noreferrer" className="block">
@@ -486,7 +625,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                                   )}
                                   {msg.audioUrl && <VoiceNote url={msg.audioUrl} seconds={msg.audioDuration} own={own} />}
                                 </div>
-                                {isStaff && (
+                                {isStaff && !inDm && (
                                   <div
                                     className={`absolute top-1 flex gap-1 p-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 ${own ? 'right-full mr-2' : 'left-full ml-2'}`}
                                     style={{ borderRadius: 'var(--radius-md)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border)', boxShadow: 'var(--shadow-md)' }}
@@ -495,13 +634,13 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
                                       icon={Pin}
                                       label={msg.isPinned ? 'Unpin message' : 'Pin message'}
                                       style={{ width: 30, height: 30, color: msg.isPinned ? 'var(--color-accent)' : undefined }}
-                                      onClick={() => convex.mutation(api.community.pinMessage, { messageId: msg._id, isPinned: !msg.isPinned })}
+                                      onClick={() => convex.mutation(api.community.pinMessage, { messageId: msg._id as Id<'communityMessages'>, isPinned: !msg.isPinned })}
                                     />
                                     <IconButton
                                       icon={Trash2}
                                       label="Delete message"
                                       style={{ width: 30, height: 30 }}
-                                      onClick={() => convex.mutation(api.community.deleteMessage, { messageId: msg._id })}
+                                      onClick={() => convex.mutation(api.community.deleteMessage, { messageId: msg._id as Id<'communityMessages'> })}
                                     />
                                   </div>
                                 )}
@@ -543,7 +682,7 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
 
               {!currentUser ? (
                 <p className="py-2 text-center t-small t-muted">Log in to take part in the chats.</p>
-              ) : !isMember ? (
+              ) : !isMember && activeRoom ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border)' }}>
                   <span className="inline-flex items-center gap-2 t-small"><Lock size={16} aria-hidden style={{ color: 'var(--color-accent)' }} /> Join {activeRoom.name} to send messages</span>
                   <Button size="sm" icon={LogIn} loading={joiningId === String(activeRoom._id)} onClick={() => joinRoom(activeRoom)}>Join room</Button>
@@ -560,15 +699,16 @@ const Community: React.FC<CommunityProps> = ({ role }) => {
               ) : (
                 <form onSubmit={send} className="flex items-center gap-1.5 py-1.5 pl-1.5 pr-1.5" style={{ borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-card)', border: '1px solid var(--color-border-strong)' }}>
                   <IconButton icon={ImagePlus} label="Attach an image" onClick={() => fileRef.current?.click()} disabled={!!audioBlob || sending} />
-                  <label htmlFor="chat-input" className="visually-hidden">Message {activeRoom.name}</label>
+                  <label htmlFor="chat-input" className="visually-hidden">Message {chatTitle}</label>
                   <input
                     id="chat-input"
                     type="text"
                     value={input}
                     onChange={e => setInput(e.target.value)}
-                    placeholder={audioBlob ? 'Add a caption (optional)' : `Message ${activeRoom.name}`}
+                    placeholder={audioBlob ? 'Add a caption (optional)' : `Message ${chatTitle}`}
                     disabled={sending}
                     autoComplete="off"
+                    maxLength={4000}
                     className="min-w-0 flex-1 bg-transparent px-1.5 py-2 outline-none"
                     style={{ fontSize: 15, color: 'var(--color-text-primary)' }}
                   />

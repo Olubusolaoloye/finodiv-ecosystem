@@ -33,24 +33,15 @@ import ViewSubmissions from './views/educator/ViewSubmissions';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import Footer from './components/marketing/Footer';
-import ErrorBoundary from './components/ErrorBoundary';
+import { PageErrorBoundary } from './components/ErrorBoundary';
 import { Wordmark } from './components/Logo';
-import { Avatar, Button, ButtonLink, EmptyState, IconButton, Spinner } from './components/ds';
-import { Hammer, Moon, Sun, Wrench } from 'lucide-react';
+import { Avatar, Button, Spinner } from './components/ds';
+import { Wrench } from 'lucide-react';
 
 const SESSION_KEY = 'finodiv_session';
 const WALLET_KEY = 'finodiv_session_wallet';
-
-const ComingSoon: React.FC<{ title: string }> = ({ title }) => (
-  <div className="ui-page">
-    <EmptyState
-      icon={Hammer}
-      title={`${title} is not available yet`}
-      description="We are still building this part of FINODIV. Everything else in your account works as normal."
-      action={<ButtonLink to="/dashboard" variant="secondary">Back to dashboard</ButtonLink>}
-    />
-  </div>
-);
+const MOBILE_QUERY = '(max-width: 767px)';
+const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 const ScrollReset: React.FC<{ target?: React.RefObject<HTMLElement | null> }> = ({ target }) => {
   const { pathname, state } = useLocation();
@@ -68,6 +59,7 @@ const App: React.FC = () => {
   const [userId, setUserId] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(
     () => localStorage.getItem(WALLET_KEY)
   );
@@ -78,6 +70,8 @@ const App: React.FC = () => {
     return stored ? stored === 'open' : window.innerWidth >= 1280;
   });
   const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem('theme') !== 'light');
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia(DARK_QUERY).matches);
   const mainRef = useRef<HTMLElement>(null);
 
   const [systemSettings, setSystemSettings] = useState<SystemSettings>({
@@ -88,11 +82,30 @@ const App: React.FC = () => {
     supportEmail: 'devolufinodiv@gmail.com',
   });
 
+  // Signed-in users on mobile follow the OS theme; everyone else uses the saved toggle.
+  const followSystemTheme = isMobile && role !== UserRole.GUEST;
+  const effectiveDark = followSystemTheme ? systemDark : isDarkMode;
+
   useEffect(() => {
-    const root = window.document.documentElement;
-    if (isDarkMode) { root.classList.add('dark'); localStorage.setItem('theme', 'dark'); }
-    else { root.classList.remove('dark'); localStorage.setItem('theme', 'light'); }
+    localStorage.setItem('theme', isDarkMode ? 'dark' : 'light');
   }, [isDarkMode]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', effectiveDark);
+  }, [effectiveDark]);
+
+  useEffect(() => {
+    const mobileMq = window.matchMedia(MOBILE_QUERY);
+    const darkMq = window.matchMedia(DARK_QUERY);
+    const onMobile = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    const onDark = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mobileMq.addEventListener('change', onMobile);
+    darkMq.addEventListener('change', onDark);
+    return () => {
+      mobileMq.removeEventListener('change', onMobile);
+      darkMq.removeEventListener('change', onDark);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('sidebar', isSidebarOpen ? 'open' : 'closed');
@@ -113,6 +126,7 @@ const App: React.FC = () => {
       }
       setRole((profile?.role as UserRole) || UserRole.LEARNER);
       setDisplayName(profile?.name || email?.split('@')[0] || null);
+      setAvatarUrl(profile?.avatarUrl || null);
       if (profile?.walletAddress) {
         setWalletAddress(profile.walletAddress);
         localStorage.setItem(WALLET_KEY, profile.walletAddress);
@@ -143,6 +157,20 @@ const App: React.FC = () => {
 
   const toggleTheme = () => setIsDarkMode(prev => !prev);
 
+  const refreshProfile = async () => {
+    if (!userId) return;
+    const profile = await convex.query(convexApi.profiles.getByUserId, { userId });
+    if (!profile) return;
+    setDisplayName(profile.name);
+    setAvatarUrl(profile.avatarUrl || null);
+  };
+
+  const handleWalletLogin = async (address: string, _targetRole: UserRole) => {
+    setWalletAddress(address);
+    localStorage.setItem(WALLET_KEY, address);
+    window.location.hash = '#/dashboard';
+  };
+
   const handleLoginSuccess = async (uid: string, email: string) => {
     localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: uid, email }));
     await loadProfile(uid, email);
@@ -157,6 +185,7 @@ const App: React.FC = () => {
     setAuthEmail(null);
     setWalletAddress(null);
     setDisplayName(null);
+    setAvatarUrl(null);
     window.location.hash = '#/';
   };
 
@@ -188,7 +217,7 @@ const App: React.FC = () => {
   };
 
   const effectiveUserId = userId || 'u_demo';
-  const ThemeIcon = isDarkMode ? Sun : Moon;
+  const isTeacher = role === UserRole.EDUCATOR || role === UserRole.ADMIN;
 
   if (!authReady) {
     return (
@@ -222,18 +251,18 @@ const App: React.FC = () => {
           <ScrollReset />
           <Navbar isDarkMode={isDarkMode} onToggleTheme={toggleTheme} />
           <main className="flex-1">
-            <ErrorBoundary>
-            <Routes>
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/login" element={<Login onWalletLogin={handleWalletLogin} onLoginSuccess={handleLoginSuccess} />} />
-              <Route path="/join" element={<Navigate to="/login" />} />
-              <Route path="/reset-password" element={<ResetPassword />} />
-              <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
-              <Route path="/courses" element={<CourseList />} />
-              <Route path="/courses/:id" element={<CourseDetail />} />
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
-            </ErrorBoundary>
+            <PageErrorBoundary>
+              <Routes>
+                <Route path="/" element={<LandingPage />} />
+                <Route path="/login" element={<Login onWalletLogin={handleWalletLogin} onLoginSuccess={handleLoginSuccess} />} />
+                <Route path="/join" element={<Navigate to="/login" />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
+                <Route path="/courses" element={<CourseList />} />
+                <Route path="/courses/:id" element={<CourseDetail />} />
+                <Route path="*" element={<Navigate to="/" />} />
+              </Routes>
+            </PageErrorBoundary>
           </main>
           <Footer />
         </div>
@@ -246,7 +275,9 @@ const App: React.FC = () => {
             onLogout={logout}
             displayName={displayName}
             authEmail={authEmail}
-            isDarkMode={isDarkMode}
+            userId={userId}
+            avatarUrl={avatarUrl}
+            isDarkMode={effectiveDark}
             onToggleTheme={toggleTheme}
           />
 
@@ -256,94 +287,86 @@ const App: React.FC = () => {
               style={{ height: 56, background: 'var(--color-bg-card)', borderBottom: '1px solid var(--color-border)' }}
             >
               <Link to="/dashboard" aria-label="FINODIV dashboard" className="rounded-lg"><Wordmark size={26} /></Link>
-              <div className="flex items-center gap-1">
-                <IconButton icon={ThemeIcon} label={isDarkMode ? 'Use light theme' : 'Use dark theme'} onClick={toggleTheme} />
-                <Link to="/settings" aria-label="Account settings" className="ml-1 rounded-full">
-                  <Avatar name={displayName || authEmail} size={32} />
-                </Link>
-              </div>
+              <Link to="/settings" aria-label="Account settings" className="rounded-full">
+                <Avatar name={displayName || authEmail} src={avatarUrl} size={32} />
+              </Link>
             </header>
 
             <main ref={mainRef} className="custom-scrollbar auth-main-content flex-1 overflow-y-auto">
               <ScrollReset target={mainRef} />
-              <ErrorBoundary>
-              <Routes>
-                <Route path="/" element={<Navigate to="/dashboard" />} />
-                <Route path="/login" element={<Navigate to="/dashboard" />} />
-                <Route path="/join" element={<Navigate to="/dashboard" />} />
+              <PageErrorBoundary>
+                <Routes>
+                  <Route path="/" element={<Navigate to="/dashboard" />} />
+                  <Route path="/login" element={<Navigate to="/dashboard" />} />
+                  <Route path="/join" element={<Navigate to="/dashboard" />} />
 
-                <Route
-                  path="/dashboard"
-                  element={
-                    !userId                    ? <Navigate to="/login" /> :
-                    role === UserRole.ADMIN    ? <AdminDashboard /> :
-                    role === UserRole.EDUCATOR ? <Navigate to="/educator" /> :
-                    <Dashboard role={role} />
-                  }
-                />
+                  <Route
+                    path="/dashboard"
+                    element={
+                      !userId                    ? <Navigate to="/login" /> :
+                      role === UserRole.ADMIN    ? <AdminDashboard /> :
+                      role === UserRole.EDUCATOR ? <Navigate to="/educator" /> :
+                      <Dashboard role={role} />
+                    }
+                  />
 
-                <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
-                <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
-                <Route
-                  path="/admin/settings"
-                  element={role === UserRole.ADMIN ? <SystemControl settings={systemSettings} onUpdate={setSystemSettings} /> : <Navigate to="/" />}
-                />
+                  <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
+                  <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
+                  <Route
+                    path="/admin/settings"
+                    element={role === UserRole.ADMIN ? <SystemControl settings={systemSettings} onUpdate={setSystemSettings} /> : <Navigate to="/" />}
+                  />
 
-                <Route path="/career-compass" element={!userId ? <Navigate to="/login" /> : <CareerCompass />} />
-                <Route path="/courses" element={<CourseList />} />
-                <Route path="/courses/:id" element={<CourseDetail />} />
-                <Route path="/learning/:id" element={<LearningPlayer />} />
-                <Route path="/talent" element={<TalentSearch />} />
-                <Route path="/profile/:id" element={<Profile currentSessionRole={role} />} />
-                <Route
-                  path="/checkout"
-                  element={<Checkout userId={effectiveUserId} userEmail={authEmail || 'user@example.com'} walletAddress={walletAddress} />}
-                />
-                <Route path="/verification" element={<CompanyVerification />} />
-                <Route path="/submit-project" element={<ProjectSubmission />} />
-                <Route path="/certificates" element={<Certificates userId={effectiveUserId} walletAddress={walletAddress} />} />
-                <Route path="/community" element={!userId ? <Navigate to="/login" /> : <Community role={role} />} />
-                <Route
-                  path="/settings"
-                  element={
-                    !userId ? <Navigate to="/login" /> : (
-                      <Settings
-                        userId={effectiveUserId}
-                        role={role}
-                        authEmail={authEmail}
-                        walletAddress={walletAddress}
-                        onBindWallet={handleConnectWallet}
-                        onLogout={logout}
-                      />
-                    )
-                  }
-                />
+                  <Route path="/career-compass" element={!userId ? <Navigate to="/login" /> : <CareerCompass />} />
+                  <Route path="/courses" element={<CourseList />} />
+                  <Route path="/courses/:id" element={<CourseDetail />} />
+                  <Route path="/learning/:id" element={<LearningPlayer />} />
+                  <Route path="/talent" element={<TalentSearch />} />
+                  <Route path="/profile/:id" element={<Profile currentSessionRole={role} />} />
+                  <Route
+                    path="/checkout"
+                    element={<Checkout userId={effectiveUserId} userEmail={authEmail || 'user@example.com'} walletAddress={walletAddress} />}
+                  />
+                  <Route path="/verification" element={<CompanyVerification />} />
+                  <Route path="/submit-project" element={<ProjectSubmission />} />
+                  <Route path="/certificates" element={<Certificates userId={effectiveUserId} walletAddress={walletAddress} />} />
+                  <Route path="/community" element={!userId ? <Navigate to="/login" /> : <Community role={role} />} />
+                  <Route
+                    path="/settings"
+                    element={
+                      !userId ? <Navigate to="/login" /> : (
+                        <Settings
+                          userId={effectiveUserId}
+                          role={role}
+                          authEmail={authEmail}
+                          walletAddress={walletAddress}
+                          onBindWallet={handleConnectWallet}
+                          onProfileUpdated={refreshProfile}
+                          onLogout={logout}
+                        />
+                      )
+                    }
+                  />
 
-                <Route path="/jobs" element={!userId ? <Navigate to="/login" /> : <Jobs role={role} />} />
-                <Route path="/messages" element={!userId ? <Navigate to="/login" /> : <ComingSoon title="Direct messages" />} />
-                <Route path="/reset-password" element={<ResetPassword />} />
-                <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
+                  <Route path="/jobs" element={!userId ? <Navigate to="/login" /> : <Jobs role={role} />} />
+                  <Route path="/messages" element={<Navigate to="/community" />} />
+                  <Route path="/reset-password" element={<ResetPassword />} />
+                  <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
 
-                <Route path="/educator" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
-                <Route path="/educator/upload" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <CourseUpload /> : <Navigate to="/dashboard" />)} />
-                <Route path="/educator/submissions" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
-                <Route path="/educator/submissions/:courseId" element={!userId ? <Navigate to="/login" /> : (role === UserRole.EDUCATOR || role === UserRole.ADMIN ? <ViewSubmissions /> : <Navigate to="/dashboard" />)} />
+                  <Route path="/educator" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <EducatorDashboard /> : <Navigate to="/dashboard" />)} />
+                  <Route path="/educator/upload" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <CourseUpload /> : <Navigate to="/dashboard" />)} />
+                  <Route path="/educator/submissions" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <EducatorDashboard submissionsView /> : <Navigate to="/dashboard" />)} />
+                  <Route path="/educator/submissions/:courseId" element={!userId ? <Navigate to="/login" /> : (isTeacher ? <ViewSubmissions /> : <Navigate to="/dashboard" />)} />
 
-                <Route path="*" element={<Navigate to="/" />} />
-              </Routes>
-              </ErrorBoundary>
+                  <Route path="*" element={<Navigate to="/" />} />
+                </Routes>
+              </PageErrorBoundary>
             </main>
           </div>
         </div>
       )}
     </HashRouter>
   );
-
-  async function handleWalletLogin(address: string, _targetRole: UserRole) {
-    setWalletAddress(address);
-    localStorage.setItem(WALLET_KEY, address);
-    window.location.hash = '#/dashboard';
-  }
 };
 
 export default App;

@@ -1,9 +1,11 @@
 ﻿import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Award, BarChart3, BookOpen, CheckCircle2, ClipboardList, Clock, MessagesSquare, PlayCircle, Trophy, UserRound } from 'lucide-react';
+import { useQuery } from 'convex/react';
+import { ArrowLeft, Award, BarChart3, BookOpen, ClipboardList, Clock, MessagesSquare, PlayCircle, SendHorizonal, Trophy, UserRound } from 'lucide-react';
 import { api } from '../services/backend';
 import { getSession } from '../services/session';
 import { convex } from '../services/convex';
+import { errorMessage } from '../services/errors';
 import { api as convexApi } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { Course } from '../types';
@@ -14,8 +16,8 @@ import { formatDate, plural } from '../lib/format';
 import { mailto } from '../lib/site';
 
 interface LessonRow { _id: string; title: string; durationMinutes?: number; xpReward: number; orderIndex: number }
-interface Assignment { id: string; title: string; description: string; dueDate: string | null }
-interface Submission { id: string; content: string; status: string; grade: number | null; feedback: string | null }
+interface AssignmentRow { _id: Id<'assignments'>; title: string; description: string; dueDate?: number; maxGrade: number }
+interface MySubmission { assignmentId: string; status: 'SUBMITTED' | 'GRADED' | 'RETURNED'; grade?: number; feedback?: string; content: string }
 
 const PREREQUISITES: Record<string, (category: string) => string> = {
   Beginner: () => 'No experience needed. The first lessons start from the basics.',
@@ -23,40 +25,118 @@ const PREREQUISITES: Record<string, (category: string) => string> = {
   Advanced: category => `You should already have hands-on experience with ${category.toLowerCase()}.`,
 };
 
+// Placeholder catalogue courses use short ids; only real Convex ids can be queried.
+const isConvexId = (id: string) => /^[a-z0-9]{20,}$/.test(id);
+
+const AssignmentCard: React.FC<{ assignment: AssignmentRow; submission?: MySubmission; courseId: string; userId: string }> = ({
+  assignment, submission, courseId, userId,
+}) => {
+  const [text, setText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const graded = submission?.status === 'GRADED';
+  const fieldId = `answer-${assignment._id}`;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await convex.mutation(convexApi.submissions.submit, {
+        assignmentId: assignment._id,
+        courseId: courseId as Id<'courses'>,
+        userId,
+        content: text.trim(),
+      });
+      setText('');
+    } catch (err) {
+      setError(errorMessage(err, 'Your work was not submitted. Try again.'));
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <Card className="p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h3 style={{ fontFamily: 'var(--font-sans)', fontSize: 17, fontWeight: 600 }}>{assignment.title}</h3>
+        <div className="flex flex-wrap gap-2">
+          {assignment.dueDate && <Badge>Due {formatDate(assignment.dueDate)}</Badge>}
+          <Badge>Out of {assignment.maxGrade}</Badge>
+        </div>
+      </div>
+      {assignment.description && <p className="mt-2 t-secondary" style={{ whiteSpace: 'pre-line' }}>{assignment.description}</p>}
+
+      {submission && (
+        <div className="mt-5">
+          {graded ? (
+            <Notice tone="success" title={`Graded ${submission.grade ?? 0}/${assignment.maxGrade}`}>
+              {submission.feedback || 'Your educator did not leave written feedback.'}
+            </Notice>
+          ) : submission.status === 'RETURNED' ? (
+            <Notice tone="warning" title="Returned for changes">
+              {submission.feedback || 'Your educator asked for changes. Update your work and submit it again.'}
+            </Notice>
+          ) : (
+            <Notice tone="info" title="Submitted">
+              Your educator will grade it and leave feedback here. You can update your answer until then.
+            </Notice>
+          )}
+        </div>
+      )}
+
+      {!graded && (
+        <form onSubmit={submit} className="mt-5">
+          <Field
+            label={submission ? 'Update your answer' : 'Your answer'}
+            htmlFor={fieldId}
+            hint="Paste a link to your work and explain your approach."
+          >
+            <Textarea id={fieldId} rows={5} value={text} onChange={e => setText(e.target.value)} />
+          </Field>
+          {error && <Notice tone="danger" className="mt-3">{error}</Notice>}
+          <Button type="submit" className="mt-4" loading={submitting} disabled={!text.trim()} icon={SendHorizonal}>
+            {submission ? 'Resubmit' : 'Submit work'}
+          </Button>
+        </form>
+      )}
+    </Card>
+  );
+};
+
 const CourseDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const courseId = id ?? '';
   const userId = getSession()?.userId ?? null;
+  const realCourse = isConvexId(courseId);
 
   const [course, setCourse] = useState<Course | null | undefined>(undefined);
   const [lessons, setLessons] = useState<LessonRow[]>([]);
   const [enrolled, setEnrolled] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
-  const [assignment, setAssignment] = useState<Assignment | null>(null);
-  const [submission, setSubmission] = useState<Submission | null>(null);
-  const [answer, setAnswer] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+
+  const assignments = useQuery(
+    convexApi.submissions.listAssignmentsByCourse,
+    realCourse ? { courseId: courseId as Id<'courses'> } : 'skip',
+  );
+  const mine = useQuery(convexApi.submissions.listByUser, userId && enrolled && realCourse ? { userId } : 'skip');
 
   useEffect(() => {
     let alive = true;
     api.getCourses().then(list => { if (alive) setCourse(list.find(c => c.id === courseId) ?? null); });
-    convex.query(convexApi.courses.getLessons, { courseId: courseId as Id<'courses'> })
-      .then(rows => { if (alive) setLessons([...rows].sort((a, b) => a.orderIndex - b.orderIndex) as LessonRow[]); })
-      .catch(() => { if (alive) setLessons([]); });
-    api.getAssignment(courseId).then(a => { if (alive) setAssignment(a); }).catch(() => {});
+    if (realCourse) {
+      convex.query(convexApi.courses.getLessons, { courseId: courseId as Id<'courses'> })
+        .then(rows => { if (alive) setLessons([...rows].sort((a, b) => a.orderIndex - b.orderIndex) as LessonRow[]); })
+        .catch(() => { if (alive) setLessons([]); });
+    }
     return () => { alive = false; };
-  }, [courseId]);
+  }, [courseId, realCourse]);
 
   useEffect(() => {
     if (!userId) return;
     api.isEnrolled(userId, courseId).then(setEnrolled);
   }, [userId, courseId]);
-
-  useEffect(() => {
-    if (!userId || !assignment || !enrolled) return;
-    api.getMySubmission(assignment.id, userId).then(setSubmission);
-  }, [userId, assignment, enrolled]);
 
   const handleEnroll = async () => {
     if (!userId) { navigate('/login', { state: { mode: 'signup' } }); return; }
@@ -65,15 +145,6 @@ const CourseDetail: React.FC = () => {
     setEnrolled(true);
     setEnrolling(false);
     navigate(`/learning/${courseId}`);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!userId || !assignment || !answer.trim()) return;
-    setSubmitting(true);
-    await api.submitAssignment(assignment.id, courseId, userId, answer.trim());
-    setSubmission(await api.getMySubmission(assignment.id, userId));
-    setSubmitting(false);
   };
 
   if (course === undefined) return <PageLoader label="Loading course" />;
@@ -91,12 +162,13 @@ const CourseDetail: React.FC = () => {
     );
   }
 
+  const projectCount = assignments?.length ?? 0;
   const totalMinutes = lessons.reduce((sum, l) => sum + (l.durationMinutes ?? 0), 0);
   const prerequisite = (PREREQUISITES[course.level] ?? PREREQUISITES.Beginner)(course.category || 'the subject');
 
   const included = [
     { icon: PlayCircle, text: lessons.length ? `${plural(lessons.length, 'lesson')} of video and written notes` : 'Video lessons and written notes' },
-    ...(assignment ? [{ icon: ClipboardList, text: 'A final project, graded with written feedback' }] : []),
+    ...(projectCount ? [{ icon: ClipboardList, text: projectCount === 1 ? 'A project, graded with written feedback' : `${projectCount} assignments, graded with written feedback` }] : []),
     { icon: Award, text: 'A certificate you can claim to your wallet when you finish' },
     { icon: Trophy, text: 'XP for every lesson you complete' },
     { icon: MessagesSquare, text: 'Access to the FINODIV learner chats' },
@@ -194,40 +266,22 @@ const CourseDetail: React.FC = () => {
             </ul>
           </section>
 
-          {enrolled && assignment && (
+          {enrolled && userId && projectCount > 0 && (
             <section className="mt-12" aria-labelledby="project-heading">
-              <h2 id="project-heading" style={{ fontSize: 22, letterSpacing: '-0.02em' }}>Your project</h2>
-              <Card className="mt-4 p-5 sm:p-6">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <h3 style={{ fontSize: 17, fontWeight: 600 }}>{assignment.title}</h3>
-                  {assignment.dueDate && <Badge>Due {formatDate(assignment.dueDate)}</Badge>}
-                </div>
-                <p className="mt-2 t-secondary" style={{ whiteSpace: 'pre-line' }}>{assignment.description}</p>
-
-                {submission && submission.status !== 'RETURNED' ? (
-                  <div className="mt-5">
-                    {submission.grade !== null ? (
-                      <Notice tone="success" title={`Graded ${submission.grade}/100`}>
-                        {submission.feedback || 'Your educator did not leave written feedback.'}
-                      </Notice>
-                    ) : (
-                      <Notice tone="info" title="Submitted">Your educator will grade it and leave feedback here.</Notice>
-                    )}
-                  </div>
-                ) : (
-                  <form onSubmit={handleSubmit} className="mt-5">
-                    {submission?.status === 'RETURNED' && (
-                      <Notice tone="warning" className="mb-4" title="Returned for changes">
-                        {submission.feedback || 'Your educator asked you to make changes. Update your work and submit it again.'}
-                      </Notice>
-                    )}
-                    <Field label="Your submission" htmlFor="submission" hint="Paste a link to your work and explain your approach.">
-                      <Textarea id="submission" rows={5} value={answer} onChange={e => setAnswer(e.target.value)} />
-                    </Field>
-                    <Button type="submit" className="mt-4" loading={submitting} disabled={!answer.trim()} icon={CheckCircle2}>Submit project</Button>
-                  </form>
-                )}
-              </Card>
+              <h2 id="project-heading" style={{ fontSize: 22, letterSpacing: '-0.02em' }}>
+                {projectCount === 1 ? 'Your project' : 'Your assignments'}
+              </h2>
+              <div className="mt-4 flex flex-col gap-4">
+                {assignments!.map(a => (
+                  <AssignmentCard
+                    key={a._id}
+                    assignment={a}
+                    courseId={courseId}
+                    userId={userId}
+                    submission={mine?.find(s => s.assignmentId === a._id)}
+                  />
+                ))}
+              </div>
             </section>
           )}
         </div>

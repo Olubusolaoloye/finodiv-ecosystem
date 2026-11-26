@@ -1,6 +1,7 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Award, BookOpen, ExternalLink, Pencil, UserRound } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { Award, BookOpen, ExternalLink, Github, Globe, Linkedin, MessagesSquare, Pencil, Send, Twitter, UserRound } from 'lucide-react';
 import { TALENTS } from '../constants';
 import { UserRole } from '../types';
 import { getSession } from '../services/session';
@@ -12,7 +13,11 @@ import { formatDate, levelFromXp } from '../lib/format';
 
 interface ProfileProps { currentSessionRole?: UserRole }
 
+type SocialKey = 'twitter' | 'linkedin' | 'github' | 'telegram' | 'website';
+type Socials = Partial<Record<SocialKey, string>>;
+
 interface ProfileData {
+  userId?: string;
   name: string;
   bio: string;
   role: string;
@@ -23,11 +28,39 @@ interface ProfileData {
   certificates: Array<{ id: string; title: string; txHash?: string; issuedAt?: string }>;
   skills?: string[];
   title?: string;
+  socials: Socials;
 }
 
 const ROLE_LABEL: Record<string, string> = {
   LEARNER: 'Learner', EMPLOYER: 'Employer', EDUCATOR: 'Educator', ADMIN: 'Admin', MOD: 'Moderator',
 };
+
+const SOCIAL_BASE: Record<SocialKey, string> = {
+  twitter: 'https://x.com/',
+  linkedin: 'https://www.linkedin.com/in/',
+  github: 'https://github.com/',
+  telegram: 'https://t.me/',
+  website: 'https://',
+};
+
+const SOCIALS: Array<{ key: SocialKey; icon: LucideIcon; label: string }> = [
+  { key: 'linkedin', icon: Linkedin, label: 'LinkedIn' },
+  { key: 'twitter', icon: Twitter, label: 'X' },
+  { key: 'github', icon: Github, label: 'GitHub' },
+  { key: 'telegram', icon: Send, label: 'Telegram' },
+  { key: 'website', icon: Globe, label: 'Website' },
+];
+
+// Only ever produce http(s) links; anything else is treated as a handle.
+function socialHref(key: SocialKey, raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) return value;
+  if (key === 'website' || /^(www\.)?[a-z0-9-]+\.[a-z]{2,}\//i.test(value)) {
+    return /^[\w.-]+\.[a-z]{2,}(\/.*)?$/i.test(value) ? `https://${value}` : null;
+  }
+  return SOCIAL_BASE[key] + encodeURIComponent(value.replace(/^@/, ''));
+}
 
 const isUUID = (s?: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s ?? '');
 
@@ -46,7 +79,7 @@ const Profile: React.FC<ProfileProps> = ({ currentSessionRole }) => {
       const talent = TALENTS.find(t => t.id === userId);
       setData(talent ? {
         name: talent.name, bio: talent.bio, role: 'LEARNER', avatarUrl: '', xp: 0,
-        courses: [], certificates: [], skills: talent.skills, title: talent.title,
+        courses: [], certificates: [], skills: talent.skills, title: talent.title, socials: {},
       } : null);
       return;
     }
@@ -61,8 +94,11 @@ const Profile: React.FC<ProfileProps> = ({ currentSessionRole }) => {
       if (!profile) { setData(null); return; }
       const titleFor = (courseId: string) => enrollments.find(e => e.courseId === courseId)?.course?.title ?? 'Course';
       setData({
+        userId,
         name: profile.name,
         bio: profile.bio ?? '',
+        title: profile.title,
+        socials: profile.socials ?? {},
         role: own && currentSessionRole ? currentSessionRole : profile.role,
         avatarUrl: profile.avatarUrl ?? '',
         xp: profile.xp ?? 0,
@@ -86,6 +122,10 @@ const Profile: React.FC<ProfileProps> = ({ currentSessionRole }) => {
 
   const { level, pct, toNext } = levelFromXp(data.xp);
   const completed = data.courses.filter(c => c.progress >= 100);
+  const links = SOCIALS
+    .map(s => ({ ...s, href: socialHref(s.key, data.socials[s.key] ?? '') }))
+    .filter((s): s is typeof s & { href: string } => !!s.href);
+  const canMessage = !own && !!session && !!data.userId;
 
   return (
     <div className="ui-page">
@@ -99,7 +139,7 @@ const Profile: React.FC<ProfileProps> = ({ currentSessionRole }) => {
             </div>
             {data.title && <p className="mt-1 t-secondary">{data.title}</p>}
             {data.bio ? (
-              <p className="mt-3 t-secondary" style={{ maxWidth: '64ch' }}>{data.bio}</p>
+              <p className="mt-3 t-secondary" style={{ maxWidth: '64ch', whiteSpace: 'pre-line' }}>{data.bio}</p>
             ) : own ? (
               <p className="mt-3 t-small t-muted">Add a short bio so employers know what you are working towards.</p>
             ) : null}
@@ -107,8 +147,23 @@ const Profile: React.FC<ProfileProps> = ({ currentSessionRole }) => {
             {data.skills && data.skills.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-1.5">{data.skills.map(s => <Badge key={s}>{s}</Badge>)}</div>
             )}
+            {links.length > 0 && (
+              <ul className="mt-4 flex flex-wrap gap-1" aria-label="Links">
+                {links.map(({ key, icon: Icon, label, href }) => (
+                  <li key={key}>
+                    <a href={href} target="_blank" rel="noopener noreferrer" className="ui-iconbtn" aria-label={`${data.name} on ${label}`} title={label}>
+                      <Icon aria-hidden />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {own && <ButtonLink to="/settings" variant="secondary" icon={Pencil}>Edit profile</ButtonLink>}
+          {own ? (
+            <ButtonLink to="/settings" variant="secondary" icon={Pencil}>Edit profile</ButtonLink>
+          ) : canMessage ? (
+            <ButtonLink to={`/community?with=${encodeURIComponent(data.userId!)}`} icon={MessagesSquare}>Message</ButtonLink>
+          ) : null}
         </div>
       </Card>
 

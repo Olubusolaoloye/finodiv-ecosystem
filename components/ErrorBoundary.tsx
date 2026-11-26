@@ -4,36 +4,47 @@ import { TriangleAlert } from 'lucide-react';
 import { Button, EmptyState } from './ds';
 import { mailto } from '../lib/site';
 
-class Boundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
-  declare props: Readonly<{ children: React.ReactNode }>;
-  state = { failed: false };
+interface Props {
+  fallback: React.ReactNode;
+  children: React.ReactNode;
+}
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+interface State { error: Error | null }
+
+export default class ErrorBoundary extends React.Component<Props, State> {
+  declare props: Readonly<Props>;
+  state: State = { error: null };
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error };
   }
 
-  componentDidCatch(error: unknown) {
-    console.error(error);
+  componentDidCatch(error: Error) {
+    console.error('ErrorBoundary caught:', error);
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <div className="ui-page">
-        <EmptyState
-          icon={TriangleAlert}
-          title="This page failed to load"
-          description={<>Reload to try again. If it keeps happening, <a className="ui-link" href={mailto('Page error report')}>let us know</a>.</>}
-          action={<Button onClick={() => window.location.reload()}>Reload page</Button>}
-        />
-      </div>
-    );
+    return this.state.error ? this.props.fallback : this.props.children;
   }
 }
 
-const ErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const PageErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
-  return <Boundary key={pathname}>{children}</Boundary>;
+  return (
+    <ErrorBoundary
+      key={pathname}
+      fallback={
+        <div className="ui-page">
+          <EmptyState
+            icon={TriangleAlert}
+            title="This page could not load"
+            description={<>Something went wrong talking to the server. Reload to try again, or <a className="ui-link" href={mailto('Page error report')}>let us know</a> if it keeps happening.</>}
+            action={<Button onClick={() => window.location.reload()}>Reload page</Button>}
+          />
+        </div>
+      }
+    >
+      {children}
+    </ErrorBoundary>
+  );
 };
-
-export default ErrorBoundary;

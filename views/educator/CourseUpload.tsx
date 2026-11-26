@@ -2,6 +2,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { getSession } from '../../services/session';
 import { convex } from '../../services/convex';
+import { errorMessage } from '../../services/errors';
 import { api as convexApi } from '../../convex/_generated/api';
 import type { Id } from '../../convex/_generated/dataModel';
 import { Button, ButtonLink, Card, Field, IconButton, Input, Notice, PageHeader, Select, Textarea } from '../../components/ds';
@@ -112,8 +113,8 @@ const CourseUpload: React.FC = () => {
         await convex.mutation(convexApi.courses.publish, { id: courseId as Id<'courses'>, instructorId: session.userId });
       }
       setCreated({ id: courseId as string, published: publish });
-    } catch (e: any) {
-      setFailure(e?.message ? `The course was not saved: ${e.message}` : 'The course was not saved. Check your connection and try again.');
+    } catch (e) {
+      setFailure(errorMessage(e, 'The course was not saved. Check your connection and try again.'));
     } finally {
       setSaving(null);
     }
