@@ -23,6 +23,8 @@ const jobFields = {
   isActive: v.boolean(),
   postedBy: v.optional(v.string()),
   deadline: v.optional(v.number()),
+  review: v.optional(v.union(v.literal("pending"), v.literal("declined"))),
+  reviewNote: v.optional(v.string()),
 };
 
 const applicationStatus = v.union(
@@ -57,22 +59,29 @@ export const listActive = query({
   },
 });
 
+/** A job. Posts waiting for review, or declined, are only visible to their employer and admins. */
 export const getById = query({
-  args: { id: v.id("jobs") },
+  args: { id: v.id("jobs"), sessionToken: v.optional(v.string()) },
   returns: v.union(v.null(), v.object(jobFields)),
-  handler: async (ctx, { id }) => {
-    return await ctx.db.get(id);
+  handler: async (ctx, { id, sessionToken }) => {
+    const job = await ctx.db.get(id);
+    if (!job) return null;
+    if (!job.review) return job;
+    const viewer = await getViewer(ctx, sessionToken);
+    return viewer && ownsJob(viewer, job) ? job : null;
   },
 });
 
+/** An employer's approved jobs, open or closed. */
 export const listByEmployer = query({
   args: { postedBy: v.string() },
   returns: v.array(v.object(jobFields)),
   handler: async (ctx, { postedBy }) => {
-    return await ctx.db
+    const jobs = await ctx.db
       .query("jobs")
       .withIndex("by_postedBy", (q) => q.eq("postedBy", postedBy))
       .take(200);
+    return jobs.filter((job) => !job.review);
   },
 });
 
@@ -192,6 +201,8 @@ export const createJob = mutation({
     if (!args.title.trim() || !args.company.trim() || !args.description.trim()) {
       throw new ConvexError("Title, company and description are required");
     }
+    // Employers' posts wait for an admin; admins' own posts go live straight away.
+    const needsReview = !isAdmin(viewer.profile);
     return await ctx.db.insert("jobs", {
       title: args.title.trim().slice(0, 120),
       company: args.company.trim().slice(0, 120),
@@ -202,7 +213,8 @@ export const createJob = mutation({
       skills: args.skills.map((s) => s.trim().slice(0, 40)).filter(Boolean).slice(0, 12),
       deadline: args.deadline,
       postedBy: viewer.userId,
-      isActive: true,
+      isActive: !needsReview,
+      review: needsReview ? "pending" : undefined,
     });
   },
 });
@@ -215,7 +227,8 @@ export const closeJob = mutation({
     const job = await ctx.db.get(id);
     if (!job) throw new ConvexError(NOT_FOUND);
     if (!ownsJob(viewer, job)) throw new ConvexError(NOT_ALLOWED);
-    await ctx.db.patch(id, { isActive: false });
+    // Closing a post that is still in review withdraws it from the queue.
+    await ctx.db.patch(id, { isActive: false, review: job.review === "pending" ? undefined : job.review });
     return null;
   },
 });

@@ -117,6 +117,9 @@ export const instructorCourses = query({
       isPublished: v.boolean(),
       enrolledCount: v.number(),
       rating: v.optional(v.number()),
+      review: v.optional(v.union(v.literal("pending"), v.literal("changes_requested"))),
+      reviewNote: v.optional(v.string()),
+      lessonCount: v.number(),
       assignmentCount: v.number(),
       pendingCount: v.number(),
     }),
@@ -130,12 +133,13 @@ export const instructorCourses = query({
       .take(100);
     return await Promise.all(
       courses.map(async (c) => {
-        const [assignments, pending] = await Promise.all([
+        const [assignments, pending, lessons] = await Promise.all([
           ctx.db.query("assignments").withIndex("by_courseId", (q) => q.eq("courseId", c._id)).take(200),
           ctx.db
             .query("submissions")
             .withIndex("by_courseId_status", (q) => q.eq("courseId", c._id).eq("status", "SUBMITTED"))
             .take(1000),
+          ctx.db.query("lessons").withIndex("by_courseId", (q) => q.eq("courseId", c._id)).take(500),
         ]);
         return {
           _id: c._id,
@@ -144,6 +148,9 @@ export const instructorCourses = query({
           isPublished: c.isPublished,
           enrolledCount: c.enrolledCount,
           rating: c.rating,
+          review: c.review,
+          reviewNote: c.reviewNote,
+          lessonCount: lessons.length,
           assignmentCount: assignments.length,
           pendingCount: pending.length,
         };

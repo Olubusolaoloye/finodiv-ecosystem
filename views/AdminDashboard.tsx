@@ -1,5 +1,6 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { BookOpen, CircleAlert, CircleCheck, Download, RefreshCw } from 'lucide-react';
 import { convex } from '../services/convex';
@@ -58,6 +59,7 @@ const BarRow: React.FC<{ label: React.ReactNode; figure: React.ReactNode; share:
 const AdminDashboard: React.FC = () => {
   const [data, setData] = useState<Snapshot | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const waiting = useQuery(convexApi.reviews.pendingCount, { sessionToken: sessionToken() }) ?? 0;
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -123,6 +125,16 @@ const AdminDashboard: React.FC = () => {
           </>
         }
       />
+
+      {waiting > 0 && (
+        <Notice
+          className="mb-6"
+          title={`${plural(waiting, 'item')} waiting for review`}
+          action={<ButtonLink to="/admin/reviews" size="sm">Open reviews</ButtonLink>}
+        >
+          New courses and job posts stay hidden until you approve them.
+        </Notice>
+      )}
 
       {capped && (
         <Notice className="mb-6" title={`Showing the ${ACCOUNT_CAP} most active accounts`}>

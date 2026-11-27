@@ -4,6 +4,7 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { SIGNED_OUT, hashSessionToken } from "./lib/auth";
+import { rateLimiter, waitMessage } from "./lib/rateLimits";
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keyLength: 64 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -66,6 +67,9 @@ export const signUp = action({
     if (args.password.length > 200) return { error: "Use a password of 200 characters or fewer." };
     if (!name) return { error: "Enter your name." };
 
+    const quota = await rateLimiter.limit(ctx, "signUp");
+    if (!quota.ok) return { error: waitMessage(quota.retryAfter, "sign-ups right now") };
+
     const settings = await ctx.runQuery(api.settings.get, {});
     if (settings && !settings.allowSignups) {
       return { error: "New sign-ups are paused right now. Try again later." };
@@ -91,6 +95,10 @@ export const signIn = action({
   returns: authResult,
   handler: async (ctx, args): Promise<AuthResult> => {
     const email = args.email.trim().toLowerCase();
+    // Count the attempt before checking the password, so parallel guesses cannot exceed the limit.
+    const attempt = await rateLimiter.limit(ctx, "login", { key: email });
+    if (!attempt.ok) return { error: waitMessage(attempt.retryAfter, "login attempts") };
+
     const account = await ctx.runQuery(internal.authAccounts.getForSignIn, { email });
     if (!account) {
       verifyPassword(args.password, getDummyHash());
@@ -99,6 +107,7 @@ export const signIn = action({
 
     const { ok, legacy } = verifyPassword(args.password, account.passwordHash);
     if (!ok) return { error: BAD_LOGIN };
+    await rateLimiter.reset(ctx, "login", { key: email });
     if (account.status && account.status !== "active") {
       return { error: "This account is suspended. Contact support if you think this is a mistake." };
     }
@@ -133,9 +142,12 @@ export const changePassword = action({
 
     const account = await ctx.runQuery(internal.authAccounts.getForSession, { sessionToken, now: Date.now() });
     if (!account) return { ok: false, error: SIGNED_OUT };
+    const attempt = await rateLimiter.limit(ctx, "passwordCheck", { key: account.userId });
+    if (!attempt.ok) return { ok: false, error: waitMessage(attempt.retryAfter) };
     if (!verifyPassword(currentPassword, account.passwordHash).ok) {
       return { ok: false, error: "Current password is incorrect." };
     }
+    await rateLimiter.reset(ctx, "passwordCheck", { key: account.userId });
 
     await ctx.runMutation(internal.authAccounts.updatePasswordHash, {
       accountId: account.accountId,

@@ -3,7 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { useQuery } from 'convex/react';
 import type { LucideIcon } from 'lucide-react';
 import {
-  Award, BookOpen, Briefcase, ClipboardList, Compass, GraduationCap, LayoutDashboard, LogOut,
+  Award, BookOpen, Briefcase, ClipboardCheck, ClipboardList, Compass, GraduationCap, LayoutDashboard, LogOut,
   MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, SlidersHorizontal, Sun, Upload, Users,
 } from 'lucide-react';
 import { api } from '../convex/_generated/api';
@@ -29,6 +29,7 @@ interface SidebarProps {
 interface NavItem { icon: LucideIcon; label: string; short: string; path: string; end?: boolean }
 
 const CHATS = '/community';
+const REVIEWS = '/admin/reviews';
 
 const NAV: Record<'learner' | 'employer' | 'educator' | 'admin', NavItem[]> = {
   learner: [
@@ -56,6 +57,7 @@ const NAV: Record<'learner' | 'employer' | 'educator' | 'admin', NavItem[]> = {
   ],
   admin: [
     { icon: LayoutDashboard, label: 'Overview', short: 'Home', path: '/dashboard' },
+    { icon: ClipboardCheck, label: 'Reviews', short: 'Reviews', path: REVIEWS },
     { icon: BookOpen, label: 'Courses', short: 'Courses', path: '/admin/courses' },
     { icon: Users, label: 'Users', short: 'Users', path: '/admin/users' },
     { icon: SlidersHorizontal, label: 'Platform settings', short: 'Settings', path: '/admin/settings' },
@@ -122,10 +124,10 @@ const Sidebar: React.FC<SidebarProps> = ({
             >
               <span className="ui-icon-slot">
                 <link.icon aria-hidden />
-                {link.path === CHATS && !isOpen && <Unread userId={userId} variant="dot" />}
+                {!isOpen && <Unread userId={userId} path={link.path} variant="dot" />}
               </span>
               {isOpen ? <span className="min-w-0 flex-1 truncate">{link.label}</span> : <span className="visually-hidden">{link.label}</span>}
-              {link.path === CHATS && isOpen && <Unread userId={userId} variant="count" />}
+              {isOpen && <Unread userId={userId} path={link.path} variant="count" />}
             </NavLink>
           ))}
         </nav>
@@ -186,7 +188,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           <NavLink key={link.path} to={link.path} end={link.end} className="ui-tabbar-link">
             <span className="ui-icon-slot">
               <link.icon aria-hidden />
-              {link.path === CHATS && <Unread userId={userId} variant="dot" />}
+              <Unread userId={userId} path={link.path} variant="dot" />
             </span>
             <span>{link.short}</span>
           </NavLink>
@@ -200,23 +202,32 @@ const Sidebar: React.FC<SidebarProps> = ({
   );
 };
 
-const UnreadCount: React.FC<{ token: string; variant: 'dot' | 'count' }> = ({ token, variant }) => {
-  const unread = useQuery(api.messages.unreadTotal, { sessionToken: token }) ?? 0;
-  if (unread <= 0) return null;
-  const label = `${unread} unread message${unread === 1 ? '' : 's'}`;
+const CountBadge: React.FC<{ count: number; label: string; variant: 'dot' | 'count' }> = ({ count, label, variant }) => {
+  if (count <= 0) return null;
   return variant === 'dot'
     ? <span className="ui-count-dot" role="status" aria-label={label} />
-    : <span className="ui-count" role="status" aria-label={label}>{unread > 99 ? '99+' : unread}</span>;
+    : <span className="ui-count" role="status" aria-label={label}>{count > 99 ? '99+' : count}</span>;
 };
 
-// The unread badge is decorative: if the query fails, hide it rather than take down the layout.
-const Unread: React.FC<{ userId?: string | null; variant: 'dot' | 'count' }> = ({ userId, variant }) => {
+const UnreadCount: React.FC<{ token: string; variant: 'dot' | 'count' }> = ({ token, variant }) => {
+  const unread = useQuery(api.messages.unreadTotal, { sessionToken: token }) ?? 0;
+  return <CountBadge count={unread} label={`${unread} unread message${unread === 1 ? '' : 's'}`} variant={variant} />;
+};
+
+const ReviewCount: React.FC<{ token: string; variant: 'dot' | 'count' }> = ({ token, variant }) => {
+  const waiting = useQuery(api.reviews.pendingCount, { sessionToken: token }) ?? 0;
+  return <CountBadge count={waiting} label={`${waiting} waiting for review`} variant={variant} />;
+};
+
+// Badges are decorative: if a query fails, hide the badge rather than take down the layout.
+const Unread: React.FC<{ userId?: string | null; path: string; variant: 'dot' | 'count' }> = ({ userId, path, variant }) => {
   const token = sessionToken();
-  return userId && token ? (
+  if (!userId || !token || (path !== CHATS && path !== REVIEWS)) return null;
+  return (
     <ErrorBoundary fallback={null}>
-      <UnreadCount token={token} variant={variant} />
+      {path === CHATS ? <UnreadCount token={token} variant={variant} /> : <ReviewCount token={token} variant={variant} />}
     </ErrorBoundary>
-  ) : null;
+  );
 };
 
 export default Sidebar;

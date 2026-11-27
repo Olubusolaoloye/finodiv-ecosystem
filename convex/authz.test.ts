@@ -36,21 +36,39 @@ function setup() {
     return { userId, token, name };
   }
 
-  async function publishedCourse(teacher: { token: string }, title = "Solidity basics") {
+  type LessonSpec = { title: string; content?: string; videoUrl?: string; xpReward?: number };
+
+  /** A teacher's draft course with lessons, not yet sent for review. */
+  async function draftCourse(teacher: { token: string }, title = "Solidity basics", lessons: LessonSpec[] = [{ title: "Intro" }]) {
     const id = await t.mutation(api.courses.create, {
       sessionToken: teacher.token,
       title,
-      description: "Write and test smart contracts.",
+      description: "Write, test and deploy smart contracts with Solidity.",
       price: 0,
       category: "Smart Contracts",
       level: "Beginner",
       duration: "2h",
     });
-    await t.mutation(api.courses.publish, { sessionToken: teacher.token, id });
+    for (const [orderIndex, lesson] of lessons.entries()) {
+      await t.mutation(api.courses.addLesson, { sessionToken: teacher.token, courseId: id, orderIndex, xpReward: 10, ...lesson });
+    }
     return id;
   }
 
-  return { t, user, publishedCourse };
+  let reviewer: { token: string; userId: string } | null = null;
+
+  /** A course that went through review: the teacher submits it and an admin approves it. */
+  async function publishedCourse(teacher: { token: string }, title = "Solidity basics", lessons?: LessonSpec[]) {
+    const id = await draftCourse(teacher, title, lessons);
+    const result = await t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id });
+    if (result === "pending") {
+      reviewer ??= await user("ADMIN", "reviewer");
+      await t.mutation(api.reviews.approveCourse, { sessionToken: reviewer.token, courseId: id });
+    }
+    return id;
+  }
+
+  return { t, user, draftCourse, publishedCourse };
 }
 
 describe("sha256", () => {
@@ -208,10 +226,9 @@ describe("courses", () => {
     const { t, user, publishedCourse } = setup();
     const owner = await user("EDUCATOR");
     const learner = await user("LEARNER");
-    const id = await publishedCourse(owner);
-    await t.mutation(api.courses.addLesson, {
-      sessionToken: owner.token, courseId: id, title: "Intro", content: "Secret notes", videoUrl: "https://video.test/1", orderIndex: 0, xpReward: 10,
-    });
+    const id = await publishedCourse(owner, "Solidity basics", [
+      { title: "Intro", content: "Secret notes", videoUrl: "https://video.test/1" },
+    ]);
 
     const outline = await t.query(api.courses.getLessons, { courseId: id });
     expect(outline[0].title).toBe("Intro");
@@ -225,19 +242,100 @@ describe("courses", () => {
   });
 });
 
+describe("course review", () => {
+  test("a course goes live only after an admin approves it", async () => {
+    const { t, user, draftCourse } = setup();
+    const teacher = await user("EDUCATOR");
+    const learner = await user("LEARNER");
+    const admin = await user("ADMIN");
+    const id = await draftCourse(teacher);
+
+    await expect(t.mutation(api.courses.publish, { sessionToken: teacher.token, id })).rejects.toThrow(/permission/);
+    expect(await t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id })).toBe("pending");
+    expect(await t.query(api.courses.listPublished, {})).toEqual([]);
+
+    // Nobody but an admin sees or decides the queue.
+    expect(await t.query(api.reviews.queue, { sessionToken: learner.token })).toEqual({ courses: [], jobs: [] });
+    expect(await t.query(api.reviews.pendingCount, { sessionToken: teacher.token })).toBe(0);
+    await expect(t.mutation(api.reviews.approveCourse, { sessionToken: teacher.token, courseId: id })).rejects.toThrow(/permission/);
+
+    const queue = await t.query(api.reviews.queue, { sessionToken: admin.token });
+    expect(queue.courses.map((c) => c.title)).toEqual(["Solidity basics"]);
+    expect(queue.courses[0].lessons).toEqual([{ title: "Intro", hasVideo: false, hasNotes: false }]);
+    expect(await t.query(api.reviews.pendingCount, { sessionToken: admin.token })).toBe(1);
+
+    await t.mutation(api.reviews.approveCourse, { sessionToken: admin.token, courseId: id });
+    expect((await t.query(api.courses.listPublished, {})).map((c) => c._id)).toEqual([id]);
+    expect(await t.query(api.messages.unreadTotal, { sessionToken: teacher.token })).toBe(1);
+    expect(await t.query(api.reviews.pendingCount, { sessionToken: admin.token })).toBe(0);
+  });
+
+  test("teachers can change a course while it is a draft or sent back, but not in review or once live", async () => {
+    const { t, user, draftCourse } = setup();
+    const teacher = await user("EDUCATOR");
+    const admin = await user("ADMIN");
+    const id = await draftCourse(teacher);
+    await t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id });
+
+    await expect(t.mutation(api.courses.update, { sessionToken: teacher.token, id, title: "Sneaky edit" })).rejects.toThrow(/waiting for review/);
+    await expect(
+      t.mutation(api.reviews.requestCourseChanges, { sessionToken: admin.token, courseId: id, note: "  " }),
+    ).rejects.toThrow(/short note/);
+    await t.mutation(api.reviews.requestCourseChanges, { sessionToken: admin.token, courseId: id, note: "Add a video to the intro." });
+
+    const [row] = await t.query(api.submissions.instructorCourses, { sessionToken: teacher.token });
+    expect(row).toMatchObject({ review: "changes_requested", reviewNote: "Add a video to the intro.", lessonCount: 1 });
+    const thread = await t.query(api.messages.listConversations, { sessionToken: teacher.token });
+    expect(thread[0].lastMessagePreview).toMatch(/needs changes/);
+
+    await t.mutation(api.courses.replaceLessons, {
+      sessionToken: teacher.token, courseId: id,
+      lessons: [{ title: "Intro", videoUrl: "https://video.test/intro", xpReward: 10 }, { title: "Deploying", xpReward: 20 }],
+    });
+    await t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id });
+    await t.mutation(api.reviews.approveCourse, { sessionToken: admin.token, courseId: id });
+
+    await expect(t.mutation(api.courses.update, { sessionToken: teacher.token, id, title: "Bait and switch" })).rejects.toThrow(/live/);
+    await expect(
+      t.mutation(api.courses.addLesson, { sessionToken: teacher.token, courseId: id, title: "Extra", orderIndex: 2, xpReward: 500 }),
+    ).rejects.toThrow(/live/);
+    await expect(t.mutation(api.courses.deleteById, { sessionToken: teacher.token, id })).rejects.toThrow(/live/);
+    expect((await t.query(api.courses.getLessons, { courseId: id })).map((l) => l.title)).toEqual(["Intro", "Deploying"]);
+  });
+
+  test("a course needs lessons before review, and can be withdrawn to edit", async () => {
+    const { t, user, draftCourse } = setup();
+    const teacher = await user("EDUCATOR");
+    const empty = await draftCourse(teacher, "Empty", []);
+    await expect(t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id: empty })).rejects.toThrow(/at least one lesson/);
+
+    const id = await draftCourse(teacher);
+    await t.mutation(api.courses.submitForReview, { sessionToken: teacher.token, id });
+    await t.mutation(api.courses.withdrawFromReview, { sessionToken: teacher.token, id });
+    await t.mutation(api.courses.update, { sessionToken: teacher.token, id, title: "Solidity basics, second draft" });
+    expect((await t.query(api.courses.getById, { id, sessionToken: teacher.token }))?.review).toBeUndefined();
+  });
+
+  test("admins' own courses go live without review", async () => {
+    const { t, user, draftCourse } = setup();
+    const admin = await user("ADMIN");
+    const id = await draftCourse(admin);
+    expect(await t.mutation(api.courses.submitForReview, { sessionToken: admin.token, id })).toBe("published");
+    expect((await t.query(api.courses.getById, { id }))?.isPublished).toBe(true);
+  });
+});
+
 describe("learning", () => {
   test("lessons from another course cannot be completed for XP", async () => {
     const { t, user, publishedCourse } = setup();
     const teacher = await user("EDUCATOR");
     const learner = await user("LEARNER");
     const enrolled = await publishedCourse(teacher, "Enrolled");
-    const other = await publishedCourse(teacher, "Other");
-    const otherLesson = await t.mutation(api.courses.addLesson, {
-      sessionToken: teacher.token, courseId: other, title: "Big XP", orderIndex: 0, xpReward: 500,
-    });
+    const other = await publishedCourse(teacher, "Other", [{ title: "Big XP", xpReward: 500 }]);
+    const [otherLesson] = await t.query(api.courses.getLessons, { courseId: other });
     await t.mutation(api.enrollments.enroll, { sessionToken: learner.token, courseId: enrolled });
     await expect(
-      t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId: enrolled, lessonId: otherLesson }),
+      t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId: enrolled, lessonId: otherLesson._id }),
     ).rejects.toThrow(/does not exist/);
     expect((await t.query(api.profiles.me, { sessionToken: learner.token }))?.xp).toBe(0);
   });
@@ -246,13 +344,11 @@ describe("learning", () => {
     const { t, user, publishedCourse } = setup();
     const teacher = await user("EDUCATOR");
     const learner = await user("LEARNER");
-    const courseId = await publishedCourse(teacher);
-    const lessonId = await t.mutation(api.courses.addLesson, {
-      sessionToken: teacher.token, courseId, title: "One", orderIndex: 0, xpReward: 25,
-    });
+    const courseId = await publishedCourse(teacher, "Solidity basics", [{ title: "One", xpReward: 25 }]);
+    const [lesson] = await t.query(api.courses.getLessons, { courseId });
     await t.mutation(api.enrollments.enroll, { sessionToken: learner.token, courseId });
-    await t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId, lessonId });
-    await t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId, lessonId });
+    await t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId, lessonId: lesson._id });
+    await t.mutation(api.enrollments.completeLesson, { sessionToken: learner.token, courseId, lessonId: lesson._id });
     expect((await t.query(api.profiles.me, { sessionToken: learner.token }))?.xp).toBe(25);
   });
 
@@ -305,19 +401,22 @@ describe("learning", () => {
   });
 });
 
+const JOB = {
+  title: "Solidity engineer", company: "Acme", location: "Lagos", type: "remote" as const,
+  description: "Build and audit contracts", skills: ["Solidity"],
+};
+
 describe("jobs", () => {
   test("only employers post jobs, and only the poster manages them", async () => {
     const { t, user } = setup();
     const learner = await user("LEARNER");
     const employer = await user("EMPLOYER");
     const rival = await user("EMPLOYER");
-    const job = {
-      title: "Solidity engineer", company: "Acme", location: "Lagos", type: "remote" as const,
-      description: "Build contracts", skills: ["Solidity"],
-    };
+    const admin = await user("ADMIN");
 
-    await expect(t.mutation(api.jobs.createJob, { sessionToken: learner.token, ...job })).rejects.toThrow(/permission/);
-    const jobId = await t.mutation(api.jobs.createJob, { sessionToken: employer.token, ...job });
+    await expect(t.mutation(api.jobs.createJob, { sessionToken: learner.token, ...JOB })).rejects.toThrow(/permission/);
+    const jobId = await t.mutation(api.jobs.createJob, { sessionToken: employer.token, ...JOB });
+    await t.mutation(api.reviews.approveJob, { sessionToken: admin.token, jobId });
     expect((await t.query(api.jobs.getById, { id: jobId }))?.postedBy).toBe(employer.userId);
 
     await expect(t.mutation(api.jobs.applyToJob, { sessionToken: employer.token, jobId })).rejects.toThrow(/own job/);
@@ -334,6 +433,55 @@ describe("jobs", () => {
     expect(applicants.map((a) => a.coverLetter)).toEqual(["Hire me"]);
     await t.mutation(api.jobs.updateApplicationStatus, { sessionToken: employer.token, applicationId, status: "reviewed" });
     await t.mutation(api.jobs.closeJob, { sessionToken: employer.token, id: jobId });
+  });
+});
+
+describe("job review", () => {
+  test("employers' posts stay off the board until an admin approves them", async () => {
+    const { t, user } = setup();
+    const employer = await user("EMPLOYER");
+    const learner = await user("LEARNER");
+    const admin = await user("ADMIN");
+    const jobId = await t.mutation(api.jobs.createJob, { sessionToken: employer.token, ...JOB });
+
+    expect(await t.query(api.jobs.listActive, {})).toEqual([]);
+    expect(await t.query(api.jobs.listByEmployer, { postedBy: employer.userId })).toEqual([]);
+    expect(await t.query(api.jobs.getById, { id: jobId })).toBeNull();
+    expect(await t.query(api.jobs.getById, { id: jobId, sessionToken: learner.token })).toBeNull();
+    expect((await t.query(api.jobs.getById, { id: jobId, sessionToken: employer.token }))?.review).toBe("pending");
+    await expect(t.mutation(api.jobs.applyToJob, { sessionToken: learner.token, jobId })).rejects.toThrow(/no longer open/);
+    await expect(t.mutation(api.reviews.approveJob, { sessionToken: employer.token, jobId })).rejects.toThrow(/permission/);
+
+    const [mine] = await t.query(api.jobs.listMyPostings, { sessionToken: employer.token });
+    expect(mine).toMatchObject({ review: "pending", isActive: false });
+    expect((await t.query(api.reviews.queue, { sessionToken: admin.token })).jobs[0]).toMatchObject({ title: JOB.title, employerName: employer.name });
+
+    await t.mutation(api.reviews.approveJob, { sessionToken: admin.token, jobId });
+    expect((await t.query(api.jobs.listActive, {})).map((j) => j._id)).toEqual([jobId]);
+    expect(await t.query(api.messages.unreadTotal, { sessionToken: employer.token })).toBe(1);
+  });
+
+  test("a declined post keeps the admin's note, and posts can be withdrawn from review", async () => {
+    const { t, user } = setup();
+    const employer = await user("EMPLOYER");
+    const admin = await user("ADMIN");
+    const declined = await t.mutation(api.jobs.createJob, { sessionToken: employer.token, ...JOB });
+    await t.mutation(api.reviews.declineJob, { sessionToken: admin.token, jobId: declined, note: "Add the salary range." });
+    const withdrawn = await t.mutation(api.jobs.createJob, { sessionToken: employer.token, ...JOB, title: "Second try" });
+    await t.mutation(api.jobs.closeJob, { sessionToken: employer.token, id: withdrawn });
+
+    const postings = await t.query(api.jobs.listMyPostings, { sessionToken: employer.token });
+    expect(postings.find((j) => j._id === declined)).toMatchObject({ review: "declined", reviewNote: "Add the salary range.", isActive: false });
+    expect(postings.find((j) => j._id === withdrawn)).toMatchObject({ isActive: false });
+    expect(postings.find((j) => j._id === withdrawn)?.review).toBeUndefined();
+    expect(await t.query(api.reviews.pendingCount, { sessionToken: admin.token })).toBe(0);
+  });
+
+  test("admins' own posts go straight on the board", async () => {
+    const { t, user } = setup();
+    const admin = await user("ADMIN");
+    const jobId = await t.mutation(api.jobs.createJob, { sessionToken: admin.token, ...JOB });
+    expect((await t.query(api.jobs.listActive, {})).map((j) => j._id)).toEqual([jobId]);
   });
 });
 

@@ -1,16 +1,20 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import {
+  NOT_FOUND,
   canManage,
   clean,
   getViewer,
+  isAdmin,
   isHttpUrl,
+  requireAdmin,
   requireManagedCourse,
   requireRole,
   requireViewer,
 } from "./lib/auth";
+import type { Viewer } from "./lib/auth";
 
 const level = v.union(
   v.literal("Beginner"),
@@ -35,6 +39,9 @@ const courseFields = {
   rating: v.optional(v.number()),
   niche: v.optional(v.string()),
   tags: v.optional(v.array(v.string())),
+  review: v.optional(v.union(v.literal("pending"), v.literal("changes_requested"))),
+  reviewNote: v.optional(v.string()),
+  submittedAt: v.optional(v.number()),
 };
 
 const lessonFields = {
@@ -157,6 +164,54 @@ export const getLessonContent = query({
 
 // ── Mutations ─────────────────────────────────────────────────────────────────
 
+const lessonInput = {
+  title: v.string(),
+  content: v.optional(v.string()),
+  videoUrl: v.optional(v.string()),
+  durationMinutes: v.optional(v.number()),
+  xpReward: v.number(),
+};
+
+type LessonInput = {
+  title: string;
+  content?: string;
+  videoUrl?: string;
+  durationMinutes?: number;
+  xpReward: number;
+};
+
+function cleanLesson(lesson: LessonInput) {
+  const title = lesson.title.trim().slice(0, 160);
+  if (!title) throw new ConvexError("Give every lesson a title.");
+  const videoUrl = lesson.videoUrl?.trim() || undefined;
+  if (videoUrl && !isHttpUrl(videoUrl)) throw new ConvexError("Video links must start with http:// or https://");
+  return {
+    title,
+    content: clean(lesson.content, 20000) || undefined,
+    videoUrl,
+    durationMinutes: lesson.durationMinutes === undefined ? undefined : Math.max(0, Math.min(lesson.durationMinutes, 1000)),
+    // XP is capped so a course cannot hand out unlimited points.
+    xpReward: Math.max(0, Math.min(Math.round(lesson.xpReward), 500)),
+  };
+}
+
+/**
+ * Loads a course the caller may change. Admins can change any course. Its
+ * teacher can change it only while it is a draft or has changes requested:
+ * not while an admin is reviewing it, and not once it is live.
+ */
+async function requireEditableCourse(ctx: MutationCtx, viewer: Viewer, courseId: Id<"courses">) {
+  const course = await requireManagedCourse(ctx, viewer, courseId);
+  if (isAdmin(viewer.profile)) return course;
+  if (course.isPublished) {
+    throw new ConvexError("This course is live, so only an admin can change it. Email the FINODIV team with the change you need.");
+  }
+  if (course.review === "pending") {
+    throw new ConvexError("This course is waiting for review. Withdraw it from review to make changes.");
+  }
+  return course;
+}
+
 /** Educators and admins create courses. The course starts as an unpublished draft. */
 export const create = mutation({
   args: {
@@ -211,7 +266,7 @@ export const update = mutation({
   returns: v.null(),
   handler: async (ctx, { sessionToken, id, ...fields }) => {
     const viewer = await requireViewer(ctx, sessionToken);
-    await requireManagedCourse(ctx, viewer, id);
+    await requireEditableCourse(ctx, viewer, id);
     const title = fields.title?.trim().slice(0, 120);
     if (fields.title !== undefined && !title) throw new ConvexError("Give the course a title.");
     const patch = {
@@ -230,23 +285,64 @@ export const update = mutation({
   },
 });
 
-export const publish = mutation({
+/** Sends a draft to the admins. Admins' own courses skip the queue and go live straight away. */
+export const submitForReview = mutation({
+  args: { sessionToken: v.string(), id: v.id("courses") },
+  returns: v.union(v.literal("pending"), v.literal("published")),
+  handler: async (ctx, { sessionToken, id }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
+    const course = await requireEditableCourse(ctx, viewer, id);
+    if (course.isPublished) return "published";
+    if (course.description.trim().length < 30) throw new ConvexError("Describe the course in at least 30 characters before sending it for review.");
+    const firstLesson = await ctx.db
+      .query("lessons")
+      .withIndex("by_courseId", (q) => q.eq("courseId", id))
+      .first();
+    if (!firstLesson) throw new ConvexError("Add at least one lesson before sending the course for review.");
+
+    if (isAdmin(viewer.profile)) {
+      await ctx.db.patch(id, { isPublished: true, review: undefined, reviewNote: undefined });
+      return "published";
+    }
+    await ctx.db.patch(id, { review: "pending", reviewNote: undefined, submittedAt: Date.now() });
+    return "pending";
+  },
+});
+
+/** Takes a course out of the review queue so its teacher can change it. */
+export const withdrawFromReview = mutation({
   args: { sessionToken: v.string(), id: v.id("courses") },
   returns: v.null(),
   handler: async (ctx, { sessionToken, id }) => {
     const viewer = await requireViewer(ctx, sessionToken);
-    await requireManagedCourse(ctx, viewer, id);
-    await ctx.db.patch(id, { isPublished: true });
+    const course = await requireManagedCourse(ctx, viewer, id);
+    if (course.review === "pending") await ctx.db.patch(id, { review: undefined, submittedAt: undefined });
     return null;
   },
 });
 
+/** Admins publish directly. Everyone else goes through submitForReview. */
+export const publish = mutation({
+  args: { sessionToken: v.string(), id: v.id("courses") },
+  returns: v.null(),
+  handler: async (ctx, { sessionToken, id }) => {
+    await requireAdmin(ctx, sessionToken);
+    if (!(await ctx.db.get(id))) throw new ConvexError(NOT_FOUND);
+    await ctx.db.patch(id, { isPublished: true, review: undefined, reviewNote: undefined });
+    return null;
+  },
+});
+
+/** Teachers delete their own unpublished courses; admins can delete any course. */
 export const deleteById = mutation({
   args: { sessionToken: v.string(), id: v.id("courses") },
   returns: v.null(),
   handler: async (ctx, { sessionToken, id }) => {
     const viewer = await requireViewer(ctx, sessionToken);
-    await requireManagedCourse(ctx, viewer, id);
+    const course = await requireManagedCourse(ctx, viewer, id);
+    if (course.isPublished && !isAdmin(viewer.profile)) {
+      throw new ConvexError("This course is live, so only an admin can delete it.");
+    }
     await ctx.db.delete(id);
     return null;
   },
@@ -256,30 +352,36 @@ export const addLesson = mutation({
   args: {
     sessionToken: v.string(),
     courseId: v.id("courses"),
-    title: v.string(),
-    content: v.optional(v.string()),
-    videoUrl: v.optional(v.string()),
-    durationMinutes: v.optional(v.number()),
     orderIndex: v.number(),
-    xpReward: v.number(),
+    ...lessonInput,
   },
   returns: v.id("lessons"),
-  handler: async (ctx, { sessionToken, ...args }) => {
+  handler: async (ctx, { sessionToken, courseId, orderIndex, ...lesson }) => {
     const viewer = await requireViewer(ctx, sessionToken);
-    await requireManagedCourse(ctx, viewer, args.courseId);
-    const title = args.title.trim().slice(0, 160);
-    if (!title) throw new ConvexError("Give the lesson a title.");
-    const videoUrl = args.videoUrl?.trim() || undefined;
-    if (videoUrl && !isHttpUrl(videoUrl)) throw new ConvexError("The video link must start with http:// or https://");
-    return await ctx.db.insert("lessons", {
-      courseId: args.courseId,
-      title,
-      content: clean(args.content, 20000),
-      videoUrl,
-      durationMinutes: args.durationMinutes === undefined ? undefined : Math.max(0, Math.min(args.durationMinutes, 1000)),
-      orderIndex: args.orderIndex,
-      // XP is capped so a course cannot hand out unlimited points.
-      xpReward: Math.max(0, Math.min(Math.round(args.xpReward), 500)),
-    });
+    await requireEditableCourse(ctx, viewer, courseId);
+    return await ctx.db.insert("lessons", { courseId, orderIndex, ...cleanLesson(lesson) });
+  },
+});
+
+/** Replaces a course's whole lesson list, in order. Only for courses that are not live. */
+export const replaceLessons = mutation({
+  args: {
+    sessionToken: v.string(),
+    courseId: v.id("courses"),
+    lessons: v.array(v.object(lessonInput)),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionToken, courseId, lessons }) => {
+    const viewer = await requireViewer(ctx, sessionToken);
+    const course = await requireEditableCourse(ctx, viewer, courseId);
+    // Live courses keep their lesson ids, because learners' progress points at them.
+    if (course.isPublished) throw new ConvexError("Lessons on a live course cannot be replaced.");
+    if (lessons.length > 200) throw new ConvexError("A course can have at most 200 lessons.");
+    const cleaned = lessons.map(cleanLesson);
+    for (const existing of await lessonsFor(ctx, courseId)) await ctx.db.delete(existing._id);
+    for (const [orderIndex, lesson] of cleaned.entries()) {
+      await ctx.db.insert("lessons", { courseId, orderIndex, ...lesson });
+    }
+    return null;
   },
 });

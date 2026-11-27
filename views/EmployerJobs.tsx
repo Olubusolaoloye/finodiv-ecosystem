@@ -70,7 +70,7 @@ const Applicants: React.FC<{ jobId: Id<'jobs'>; employerId: string }> = ({ jobId
 const EmployerJobs: React.FC<{ employerId: string; onPost: () => void }> = ({ employerId, onPost }) => {
   const postings = useQuery(api.jobs.listMyPostings, { sessionToken: sessionToken() });
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [closing, setClosing] = useState<{ id: Id<'jobs'>; title: string } | null>(null);
+  const [closing, setClosing] = useState<{ id: Id<'jobs'>; title: string; inReview: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -108,33 +108,48 @@ const EmployerJobs: React.FC<{ employerId: string; onPost: () => void }> = ({ em
         {postings.map(job => {
           const open = expanded === job._id;
           const panelId = `applicants-${job._id}`;
+          const inReview = job.review === 'pending';
+          const declined = job.review === 'declined';
           return (
-            <Card key={job._id} className="p-5" style={job.isActive ? undefined : { opacity: 0.7 }}>
+            <Card key={job._id} className="p-5" style={job.isActive || inReview ? undefined : { opacity: 0.7 }}>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1 basis-56">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate" style={{ fontFamily: 'var(--font-sans)', fontSize: 16, fontWeight: 600 }}>{job.title}</h3>
-                    {job.isActive ? <Badge tone="success">Open</Badge> : <Badge>Closed</Badge>}
+                    {inReview ? <Badge tone="info">In review</Badge>
+                      : declined ? <Badge tone="danger">Not approved</Badge>
+                      : job.isActive ? <Badge tone="success">Open</Badge>
+                      : <Badge>Closed</Badge>}
                   </div>
                   <p className="mt-1 inline-flex flex-wrap items-center gap-1.5 t-caption">
                     {job.company}, <MapPin size={13} aria-hidden /> {job.location}, {TYPE_LABEL[job.type] ?? job.type}
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={Users}
-                  aria-expanded={open}
-                  aria-controls={panelId}
-                  onClick={() => setExpanded(open ? null : job._id)}
-                >
-                  {plural(job.applicantCount, 'applicant')}
-                  <ChevronDown size={15} aria-hidden style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s ease' }} />
-                </Button>
-                {job.isActive && (
-                  <Button size="sm" variant="ghost" onClick={() => { setClosing({ id: job._id, title: job.title }); setError(''); }}>Close role</Button>
+                {!inReview && !declined && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Users}
+                    aria-expanded={open}
+                    aria-controls={panelId}
+                    onClick={() => setExpanded(open ? null : job._id)}
+                  >
+                    {plural(job.applicantCount, 'applicant')}
+                    <ChevronDown size={15} aria-hidden style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 0.15s ease' }} />
+                  </Button>
+                )}
+                {(job.isActive || inReview) && (
+                  <Button size="sm" variant="ghost" onClick={() => { setClosing({ id: job._id, title: job.title, inReview }); setError(''); }}>
+                    {inReview ? 'Withdraw' : 'Close role'}
+                  </Button>
                 )}
               </div>
+              {inReview && <p className="mt-3 t-small t-secondary">An admin checks every new role before it goes on the jobs board. You will get the result in Chats.</p>}
+              {declined && job.reviewNote && (
+                <p className="mt-3 p-3 t-small" style={{ borderRadius: 'var(--radius-md)', background: 'var(--color-danger-soft)', color: 'var(--color-text-primary)', whiteSpace: 'pre-line' }}>
+                  <span style={{ fontWeight: 600 }}>Why it was not approved: </span>{job.reviewNote}
+                </p>
+              )}
               {open && <div id={panelId}><Applicants jobId={job._id} employerId={employerId} /></div>}
             </Card>
           );
@@ -144,12 +159,16 @@ const EmployerJobs: React.FC<{ employerId: string; onPost: () => void }> = ({ em
       <Dialog
         open={!!closing}
         onClose={() => setClosing(null)}
-        title="Close this role?"
-        description={closing ? `"${closing.title}" leaves the jobs board and stops taking applications. You cannot reopen it, but you keep its applicants.` : undefined}
+        title={closing?.inReview ? 'Withdraw this role?' : 'Close this role?'}
+        description={closing
+          ? closing.inReview
+            ? `"${closing.title}" leaves the review queue and will not go on the jobs board. You can post it again later.`
+            : `"${closing.title}" leaves the jobs board and stops taking applications. You cannot reopen it, but you keep its applicants.`
+          : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setClosing(null)} disabled={busy}>Keep it open</Button>
-            <Button variant="danger" onClick={confirmClose} loading={busy}>Close role</Button>
+            <Button variant="ghost" onClick={() => setClosing(null)} disabled={busy}>{closing?.inReview ? 'Keep it in review' : 'Keep it open'}</Button>
+            <Button variant="danger" onClick={confirmClose} loading={busy}>{closing?.inReview ? 'Withdraw role' : 'Close role'}</Button>
           </>
         }
       >

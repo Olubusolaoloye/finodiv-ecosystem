@@ -85,11 +85,17 @@ export default defineSchema({
     rating: v.optional(v.number()),
     niche: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    // Admin review before a course goes live. Unset means a draft (when
+    // unpublished) or approved (when published).
+    review: v.optional(v.union(v.literal("pending"), v.literal("changes_requested"))),
+    reviewNote: v.optional(v.string()),
+    submittedAt: v.optional(v.number()),
   })
     .index("by_instructorId", ["instructorId"])
     .index("by_category", ["category"])
     .index("by_isPublished", ["isPublished"])
-    .index("by_isPublished_category", ["isPublished", "category"]),
+    .index("by_isPublished_category", ["isPublished", "category"])
+    .index("by_review", ["review"]),
 
   // ── Course lessons ─────────────────────────────────────────────────────────
   lessons: defineTable({
@@ -231,10 +237,14 @@ export default defineSchema({
     isActive: v.boolean(),
     postedBy: v.optional(v.string()),
     deadline: v.optional(v.number()),
+    // Admin review before a job goes on the board. Unset means approved.
+    review: v.optional(v.union(v.literal("pending"), v.literal("declined"))),
+    reviewNote: v.optional(v.string()),
   })
     .index("by_isActive", ["isActive"])
     .index("by_postedBy", ["postedBy"])
-    .index("by_type", ["type"]),
+    .index("by_type", ["type"])
+    .index("by_review", ["review"]),
 
   // ── Job applications ───────────────────────────────────────────────────────
   jobApplications: defineTable({

@@ -150,9 +150,15 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
       />
 
       {posted && (
-        <Notice tone="success" className="mb-6" title={`"${posted}" is live`} action={<button type="button" className="ui-link t-small" onClick={() => setPosted('')}>Dismiss</button>}>
-          It now appears on the jobs board. Open its applicants below as they come in.
-        </Notice>
+        role === UserRole.ADMIN ? (
+          <Notice tone="success" className="mb-6" title={`"${posted}" is live`} action={<button type="button" className="ui-link t-small" onClick={() => setPosted('')}>Dismiss</button>}>
+            It now appears on the jobs board. Open its applicants below as they come in.
+          </Notice>
+        ) : (
+          <Notice tone="info" className="mb-6" title={`"${posted}" was sent for review`} action={<button type="button" className="ui-link t-small" onClick={() => setPosted('')}>Dismiss</button>}>
+            An admin checks every new role before it goes on the jobs board. You will get the result in Chats.
+          </Notice>
+        )
       )}
 
       {canPost && userId && (
@@ -305,7 +311,9 @@ const Jobs: React.FC<{ role?: UserRole }> = ({ role }) => {
         open={posting}
         onClose={() => setPosting(false)}
         title="Post a role"
-        description="The role goes live on the jobs board as soon as you post it."
+        description={role === UserRole.ADMIN
+          ? 'The role goes live on the jobs board as soon as you post it.'
+          : 'An admin checks the role, then it goes live on the jobs board.'}
         maxWidth={640}
         footer={
           <>

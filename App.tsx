@@ -25,6 +25,7 @@ import Community from './views/Community';
 import CareerCompass from './views/CareerCompass';
 import Settings from './views/Settings';
 import ManageCourses from './views/admin/ManageCourses';
+import Reviews from './views/admin/Reviews';
 import ManageUsers from './views/admin/ManageUsers';
 import SystemControl from './views/admin/SystemControl';
 import Jobs from './views/Jobs';
@@ -291,6 +292,7 @@ const App: React.FC = () => {
                     }
                   />
 
+                  <Route path="/admin/reviews" element={role === UserRole.ADMIN ? <Reviews /> : <Navigate to="/" />} />
                   <Route path="/admin/courses" element={role === UserRole.ADMIN ? <ManageCourses /> : <Navigate to="/" />} />
                   <Route path="/admin/users" element={role === UserRole.ADMIN ? <ManageUsers /> : <Navigate to="/" />} />
                   <Route path="/admin/settings" element={role === UserRole.ADMIN ? <SystemControl /> : <Navigate to="/" />} />
@@ -328,9 +330,9 @@ const App: React.FC = () => {
                   <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/web3academy/privacy" element={<Web3AcademyPrivacy />} />
 
-                  <Route path="/educator" element={isTeacher ? <EducatorDashboard /> : <Navigate to="/dashboard" />} />
-                  <Route path="/educator/upload" element={isTeacher ? <CourseUpload /> : <Navigate to="/dashboard" />} />
-                  <Route path="/educator/submissions" element={isTeacher ? <EducatorDashboard submissionsView /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator" element={isTeacher ? <EducatorDashboard role={role} /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator/upload" element={isTeacher ? <CourseUpload role={role} /> : <Navigate to="/dashboard" />} />
+                  <Route path="/educator/submissions" element={isTeacher ? <EducatorDashboard submissionsView role={role} /> : <Navigate to="/dashboard" />} />
                   <Route path="/educator/submissions/:courseId" element={isTeacher ? <ViewSubmissions /> : <Navigate to="/dashboard" />} />
 
                   <Route path="*" element={<Navigate to="/" />} />

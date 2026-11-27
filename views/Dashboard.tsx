@@ -197,7 +197,7 @@ const LearnerDashboard: React.FC<{ userId: string; email: string }> = ({ userId,
 
 /* ── Employer ─────────────────────────────────────────────────────── */
 
-interface EmployerJob { _id: string; title: string; location: string; type: string; isActive: boolean; _creationTime: number; applications: number; pending: number }
+interface EmployerJob { _id: string; title: string; location: string; type: string; isActive: boolean; review?: 'pending' | 'declined'; _creationTime: number; applications: number; pending: number }
 
 const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId, email }) => {
   const [state, setState] = useState<{ name: string; jobs: EmployerJob[] } | null>(null);
@@ -207,7 +207,7 @@ const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId
     (async () => {
       const [profile, jobs] = await Promise.all([
         convex.query(convexApi.profiles.getByUserId, { userId }).catch(() => null),
-        convex.query(convexApi.jobs.listByEmployer, { postedBy: userId }).catch(() => []),
+        convex.query(convexApi.jobs.listMyPostings, { sessionToken: sessionToken() }).catch(() => []),
       ]);
       const withApps = await Promise.all(jobs.map(async job => {
         const apps = await convex.query(convexApi.jobs.getApplicationsForJob, { sessionToken: sessionToken(), jobId: job._id }).catch(() => []);
@@ -240,7 +240,7 @@ const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         <Stat label="Open roles" value={open.length} />
         <Stat label="Applications received" value={totalApps} />
-        <Stat label="Waiting for review" value={pending} className="col-span-2 lg:col-span-1" />
+        <Stat label="New applications" value={pending} className="col-span-2 lg:col-span-1" />
       </div>
 
       <section className="mt-12" aria-labelledby="your-roles">
@@ -255,7 +255,7 @@ const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId
                     <p className="t-caption">{job.location}, {job.type}. Posted {formatDate(job._creationTime)}</p>
                   </div>
                   <span className="num t-small t-secondary">{plural(job.applications, 'application')}</span>
-                  {job.isActive ? <Badge tone="success">Open</Badge> : <Badge>Closed</Badge>}
+                  {job.review === 'pending' ? <Badge tone="info">In review</Badge> : job.review === 'declined' ? <Badge tone="danger">Not approved</Badge> : job.isActive ? <Badge tone="success">Open</Badge> : <Badge>Closed</Badge>}
                 </li>
               ))}
             </ul>
@@ -264,7 +264,7 @@ const EmployerDashboard: React.FC<{ userId: string; email: string }> = ({ userId
           <EmptyState
             icon={Briefcase}
             title="You have not posted a role yet"
-            description="Roles you post appear on the FINODIV jobs board, and applications arrive here."
+            description="An admin checks each role you post, then it goes on the FINODIV jobs board and applications arrive here."
             action={<ButtonLink to="/jobs" state={{ post: true }} icon={Plus}>Post a role</ButtonLink>}
           />
         )}
